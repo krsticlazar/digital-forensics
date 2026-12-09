@@ -11,8 +11,9 @@ usage() {
 fs=${1,,}
 case $fs in fat32|exfat|ntfs) ;; *) usage ;; esac
 
-lab_dir=$2
-[[ ! -L $lab_dir ]] || { printf 'ERROR: LAB_DIR must not be a symlink\n' >&2; exit 1; }
+[[ ! -L $2 ]] || { printf 'ERROR: LAB_DIR must not be a symlink\n' >&2; exit 1; }
+lab_dir=$(realpath -m -- "$2") || { printf 'ERROR: cannot resolve LAB_DIR\n' >&2; exit 1; }
+[[ $lab_dir != /dev && $lab_dir != /dev/* ]] || { printf 'ERROR: LAB_DIR must be outside /dev\n' >&2; exit 1; }
 mkdir -p -- "$lab_dir"
 lab_dir=$(realpath -e -- "$lab_dir") || { printf 'ERROR: cannot resolve LAB_DIR\n' >&2; exit 1; }
 [[ -d $lab_dir && $lab_dir != /dev && $lab_dir != /dev/* ]] || { printf 'ERROR: LAB_DIR must be a directory outside /dev\n' >&2; exit 1; }
