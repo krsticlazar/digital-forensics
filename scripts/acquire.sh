@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Phase 1.4: acquire a RAW image (and optional E01) from an unmounted block device.
+# The device is only ever read: it appears as dd if=, sha256sum, blockdev and ewfacquire input.
+# Usage: sudo scripts/acquire.sh <BLOCK_DEVICE> <OUT_IMAGE> [--e01]
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+
+die() { echo "REFUSED: $*" >&2; exit 2; }
+[ $# -ge 2 ] && [ $# -le 3 ] || die "usage: $0 <BLOCK_DEVICE> <OUT_IMAGE> [--e01]"
+DEV_ARG=$1 OUT_ARG=$2 E01=0
+if [ $# -eq 3 ]; then [ "$3" = "--e01" ] || die "unknown option: $3"; E01=1; fi
+[ "$(id -u)" -eq 0 ] || die "run as root (blockdev --setro needs it)"
+for t in blockdev sha256sum dd lsblk findmnt realpath stat; do command -v "$t" >/dev/null || die "missing tool: $t"; done
+if [ "$E01" -eq 1 ]; then for t in ewfacquire ewfverify; do command -v "$t" >/dev/null || die "missing tool: $t"; done; fi
+
+# --- source checks ---
+# only stable udev links are followed; the resolved node is what gets checked and used
+if [ -L "$DEV_ARG" ]; then
+  case "$DEV_ARG" in /dev/disk/by-id/*|/dev/disk/by-path/*) ;; *) die "source is a symlink outside /dev/disk/by-id|by-path: $DEV_ARG" ;; esac
+fi
+DEV=$(realpath -e -- "$DEV_ARG") || die "source does not exist: $DEV_ARG"
+[ "$DEV" = "$DEV_ARG" ] || echo "Resolved $DEV_ARG -> $DEV"
+case "$DEV" in /dev/*) ;; *) die "source must be under /dev: $DEV" ;; esac
+[ -b "$DEV" ] || die "not a block device: $DEV"
+# lsblk lists the device and all children; any mountpoint (or swap) refuses
+MP=$(lsblk -nr -o MOUNTPOINTS "$DEV" | tr -d '[:space:]')
+[ -z "$MP" ] || die "$DEV or one of its partitions is mounted/in use"
+findmnt -rn -S "$DEV" >/dev/null && die "$DEV is mounted"
+# never a system disk: only loop devices or removable/USB disks; never the disk backing / or /boot
+read -r DTYPE DRM DTRAN < <(lsblk -dn -o TYPE,RM,TRAN "$DEV" | awk '{print $1, $2, ($3==""?"-":$3)}')
+case "$DTYPE" in
+  loop) ;;
+  disk) [ "$DRM" = "1" ] || [ "$DTRAN" = "usb" ] || die "$DEV is not removable/USB; refusing possible system disk" ;;
+  *) die "unsupported device type: $DTYPE (use the whole disk or a loop device)" ;;
+esac
+for m in / /boot /boot/efi /home; do
+  s=$(findmnt -n -o SOURCE -T "$m" 2>/dev/null || true); [ -b "${s:-}" ] || continue
+  lsblk -nrp -s -o NAME "$s" | grep -Fxq -- "$DEV" && die "$DEV backs system mount $m"
+done
+echo "Source: $DEV"; lsblk -o NAME,SIZE,TYPE,RO,MODEL,TRAN "$DEV"
+read -r -p "Retype the device path to confirm [$DEV]: " ANS
+[ "$ANS" = "$DEV" ] || die "confirmation does not match"
+
+# --- destination checks ---
+[ ! -L "$OUT_ARG" ] || die "output is a symlink: $OUT_ARG"
+[ ! -e "$OUT_ARG" ] || die "output already exists: $OUT_ARG"
+OUT_DIR=$(realpath -e -- "$(dirname -- "$OUT_ARG")") || die "output directory missing"
+OUT="$OUT_DIR/$(basename -- "$OUT_ARG")"
+case "$OUT" in /dev|/dev/*) die "output under /dev" ;; esac
+[ -w "$OUT_DIR" ] || die "output directory not writable"
+OUT_BASE=${OUT%.*}; [ "$OUT_BASE" != "$OUT" ] || OUT_BASE=$OUT.e01
+LOG=$OUT.log
+[ ! -e "$LOG" ] && [ ! -L "$LOG" ] || die "log already exists: $LOG"
+if [ "$E01" -eq 1 ]; then
+  for f in "$OUT_BASE".E01 "$OUT_BASE".Ex01; do [ ! -e "$f" ] || die "E01 output exists: $f"; done
+fi
+# output must not live on the source device or any of its partitions
+FS_SRC=$(findmnt -n -o SOURCE -T "$OUT_DIR" || true)
+if [ -n "$FS_SRC" ] && [ -b "$FS_SRC" ]; then
+  FS_SRC=$(realpath -e -- "$FS_SRC")
+  [ "$FS_SRC" != "$DEV" ] || die "output directory is on the source device"
+  lsblk -nrp -o NAME "$DEV" | grep -Fxq -- "$FS_SRC" && die "output directory is on the source device"
+fi
+
+exec > >(tee -a "$LOG") 2>&1   # log next to the image
+echo "== acquire.sh $(date -u +%FT%TZ) dev=$DEV out=$OUT e01=$E01 =="
+
+# --- read-only first ---
+blockdev --setro "$DEV"
+[ "$(blockdev --getro "$DEV")" = "1" ] || { echo "FAILED: device is not read-only"; exit 3; }
+echo "Device set read-only."
+
+fail() { echo "FAILED: $*"; echo "Partial output kept for inspection (not chmod'ed): $OUT"; exit 3; }
+trap 'echo "ABORTED (line $LINENO). Partial output, if any, kept: $OUT"' ERR
+
+SRC_HASH=$(sha256sum -- "$DEV" | cut -d' ' -f1)
+echo "Source sha256: $SRC_HASH"
+
+# conv=excl: dd itself refuses a preexisting output file
+dd if="$DEV" of="$OUT" bs=4M conv=noerror,sync,excl status=progress || fail "dd returned an error"
+IMG_HASH=$(sha256sum -- "$OUT" | cut -d' ' -f1)
+echo "Image sha256:  $IMG_HASH"
+[ "$SRC_HASH" = "$IMG_HASH" ] || fail "hash mismatch (read errors or source changed)"
+chmod 0444 -- "$OUT"
+echo "RAW image verified and set read-only."
+
+if [ "$E01" -eq 1 ]; then
+  ewfacquire -u -t "$OUT_BASE" -f encase6 "$DEV" || fail "ewfacquire returned an error"
+  E01_FILE=$OUT_BASE.E01
+  ewfverify "$E01_FILE" || fail "ewfverify failed"
+  chmod 0444 -- "$OUT_BASE".E[0-9][0-9]* 2>/dev/null || true
+  echo "E01 verified: $E01_FILE"
+fi
+echo "OK sha256=$IMG_HASH"
