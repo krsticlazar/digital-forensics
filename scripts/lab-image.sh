@@ -31,6 +31,8 @@ command -v losetup >/dev/null || { printf 'ERROR: losetup is required\n' >&2; ex
 command -v mountpoint >/dev/null || { printf 'ERROR: mountpoint is required\n' >&2; exit 1; }
 command -v sha256sum >/dev/null || { printf 'ERROR: sha256sum is required\n' >&2; exit 1; }
 command -v lsblk >/dev/null || { printf 'ERROR: lsblk is required\n' >&2; exit 1; }
+command -v blockdev >/dev/null || { printf 'ERROR: blockdev is required\n' >&2; exit 1; }
+command -v findmnt >/dev/null || { printf 'ERROR: findmnt is required\n' >&2; exit 1; }
 
 size=256M
 [[ $fs != ntfs ]] || size=512M
@@ -82,6 +84,12 @@ backing=$(sudo -n losetup -n -O BACK-FILE -- "$loop")
   exit 1
 }
 loop_owned=1
+loop_ro=$(sudo -n blockdev --getro "$loop")
+if [[ $loop_ro == 1 ]]; then
+  sudo -n blockdev --setrw "$loop"
+  loop_ro=$(sudo -n blockdev --getro "$loop")
+fi
+[[ $loop_ro == 0 ]] || { printf 'ERROR: verified lab loop is not writable; refusing to mount it\n' >&2; exit 1; }
 mkdir -- "$mount_dir"
 case $fs in
   fat32) sudo -n mount -t vfat -o "strictatime,tz=UTC,uid=$(id -u),gid=$(id -g)" "$loop" "$mount_dir" ;;
@@ -95,6 +103,13 @@ case $fs in
     ;;
 esac
 mounted=1
+if mount_info=$(findmnt -n -o SOURCE,FSTYPE,OPTIONS --target "$mount_dir"); then
+  printf 'Mount: %s\n' "$mount_info"
+  mount_options=$(findmnt -n -o OPTIONS --target "$mount_dir")
+  [[ ,$mount_options, == *,rw,* ]] || { printf 'ERROR: lab filesystem mounted read-only; refusing to run scenario\n' >&2; exit 1; }
+else
+  printf 'WARNING: unable to inspect mounted filesystem with findmnt\n' >&2
+fi
 bash "$scenario" "$mount_dir" "$lab_dir/$fs-gt.csv"
 sudo -n umount -- "$mount_dir"
 mounted=0
