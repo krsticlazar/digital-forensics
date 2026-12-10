@@ -1,6 +1,8 @@
 mod body;
 mod compare;
 mod diff;
+#[cfg(test)]
+mod golden;
 mod istat;
 mod report;
 mod timeline;
