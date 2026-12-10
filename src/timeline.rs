@@ -56,7 +56,7 @@ const SEC: u64 = 1_000_000_000;
 /// FAT32 B is 1 s: TSK adds the whole-second part of ctimeten (fat32 istat-8 Created 23:23:13 vs
 /// written 23:23:12) but does not expose centiseconds. M stays 2 s, A 1 day.
 /// exFAT B/M are 1 s: the disk has 10 ms and a UTC offset, but TSK 4.15 exposes neither.
-const RESOLUTION_NS: [(FsType, [u64; 4]); 3] = [
+pub(crate) const RESOLUTION_NS: [(FsType, [u64; 4]); 3] = [
     (FsType::Fat32, [SEC, 2 * SEC, 86_400 * SEC, 0]),
     (FsType::Exfat, [SEC, SEC, 2 * SEC, 0]),
     (FsType::Ntfs, [100, 100, 100, 100]),

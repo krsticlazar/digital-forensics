@@ -44,7 +44,7 @@ pub struct Classified {
     pub op: String,
     pub path: String,
     /// `file`, `parent` (parent directory), `preserved` (copy_preserve
-    /// M, expected equal to the source M) or `entry` (a deleted entry exists).
+    /// M, expected equal to the source M) or `entry_presence` (a deleted entry exists; presence only, no time check).
     pub role: String,
     pub field: Field,
     pub class: Class,
@@ -123,7 +123,11 @@ fn target(gt: &[GtRow], row: &GtRow) -> String {
 /// Directories whose own M time this operation changes (the root has no entry, so `""` is dropped).
 fn touched(gt: &[GtRow], row: &GtRow) -> Vec<String> {
     let t = target(gt, row);
-    let mut v = vec![parent(&t).to_owned()];
+    // modify and access leave directory times alone.
+    let mut v = match row.op.as_str() {
+        "mkdir" | "create" | "copy" | "copy_preserve" | "rename" | "delete" => vec![parent(&t).to_owned()],
+        _ => return vec![],
+    };
     match row.op.as_str() {
         "mkdir" => v.push(t),
         "rename" => v.push(parent(&row.path).to_owned()),
@@ -148,19 +152,20 @@ fn expected(op: &str, ntfs: bool) -> Vec<(&'static str, Field)> {
         "copy_preserve" => vec![("file", B), ("preserved", M), ("parent", M)],
         "rename" if ntfs => vec![("file", C), ("parent", M)],
         "rename" => vec![("parent", M)],
-        "delete" => vec![("entry", Field::M), ("parent", M)],
+        "delete" => vec![("entry_presence", Field::M), ("parent", M)],
         _ => vec![],
     }
 }
 
-/// Signed ns distance from `ts` to `[lo, hi]`; 0 inside.
-fn dist(ts: i128, lo: i128, hi: i128) -> i128 {
-    if ts < lo {
-        ts - lo
+/// Whether `ts` is in `(lo, hi]` and its signed ns distance to the nearest edge (0 inside). Shown FAT/exFAT
+/// times are floors of the true time, so the window is open at `start - r` and closed at `end`.
+fn window(ts: i128, lo: i128, hi: i128) -> (bool, i128) {
+    if ts <= lo {
+        (false, ts - lo)
     } else if ts > hi {
-        ts - hi
+        (false, ts - hi)
     } else {
-        0
+        (true, 0)
     }
 }
 
@@ -219,7 +224,7 @@ fn classify_one(gt: &[GtRow], events: &[Event], row: &GtRow, role: &str, field: 
         resolution_ns: fallback_res(events, field),
         event_time: None,
     };
-    if role == "entry" {
+    if role == "entry_presence" {
         // Presence only: a deleted entry counts as a Match whatever its resolution.
         let abs = format!("/{path}");
         let mut dead = events.iter().filter(|e| e.path == abs && e.deleted && e.attr == attr);
@@ -230,28 +235,29 @@ fn classify_one(gt: &[GtRow], events: &[Event], row: &GtRow, role: &str, field: 
         }
         return c;
     }
-    // A preserved M is expected to equal the source file's M event, not the op window.
-    let (start, end) = if role == "preserved" {
-        let src = final_path(gt, row.seq, &row.path);
-        match find(events, &src, Field::M, attr).next() {
-            Some(s) => (ts_ns(s.ts), ts_ns(s.ts)),
-            None => return c,
-        }
-    } else {
-        (row.t_start_ns, row.t_end_ns)
-    };
+    // A preserved M is expected to equal the source file's M event once both are floored to the
+    // destination event's resolution; any other field must fall in the op window.
+    let src = (role == "preserved").then(|| find(events, &final_path(gt, row.seq, &row.path), Field::M, attr).next().map(|s| ts_ns(s.ts)));
     let best = find(events, path, field, attr)
-        .map(|e| {
-            let r = i128::from(e.resolution_ns);
-            (dist(ts_ns(e.ts), start - r, end + r), e)
+        .filter_map(|e| {
+            let (t, r) = (ts_ns(e.ts), i128::from(e.resolution_ns));
+            let (inside, d) = match src {
+                Some(Some(s)) => {
+                    let r = r.max(1);
+                    (t.div_euclid(r) == s.div_euclid(r), t - s)
+                }
+                Some(None) => return None,
+                None => window(t, row.t_start_ns - r, row.t_end_ns),
+            };
+            Some((inside, d, e))
         })
-        .min_by_key(|(d, _)| d.abs());
-    if let Some((d, e)) = best {
+        .min_by_key(|(inside, d, _)| (!inside, d.abs()));
+    if let Some((inside, d, e)) = best {
         c.resolution_ns = e.resolution_ns;
         c.event_time = Some(e.ts);
-        (c.class, c.delta_ms) = match (d, e.resolution_ns >= SEC) {
-            (0, false) => (Class::Match, None),
-            (0, true) => (Class::Coarse, None),
+        (c.class, c.delta_ms) = match (inside, e.resolution_ns >= SEC) {
+            (true, false) => (Class::Match, None),
+            (true, true) => (Class::Coarse, None),
             _ => (Class::Differs, Some(ceil_ms(d))),
         };
     }
@@ -332,7 +338,7 @@ mod tests {
         assert!(!out.iter().any(|c| c.seq == 6 && c.role == "parent"));
         assert!(!out.iter().any(|c| c.seq == 1 && c.field == Field::M));
         // Delete keeps the deleted entry: a.txt is recovered.
-        let d = one(&out, 9, "entry", Field::M);
+        let d = one(&out, 9, "entry_presence", Field::M);
         assert_eq!((d.class, d.recovered), (Class::Match, Some(true)));
     }
 
@@ -345,10 +351,10 @@ mod tests {
         // a.txt's directory slot was reused by c.txt: nothing to find.
         let m = one(&out, 2, "file", Field::B);
         assert_eq!((m.class, m.event_time, m.resolution_ns), (Class::Missing, None, 1_000_000_000));
-        let gone = one(&out, 9, "entry", Field::M);
+        let gone = one(&out, 9, "entry_presence", Field::M);
         assert_eq!((gone.class, gone.recovered), (Class::Missing, Some(false)));
         // docs/b_keep.bin is still a deleted entry.
-        let kept = one(&out, 12, "entry", Field::M);
+        let kept = one(&out, 12, "entry_presence", Field::M);
         assert_eq!((kept.class, kept.recovered), (Class::Match, Some(true)));
         // create b.bin B = 23:23:13 is found under the final name b_renamed.bin.
         let b = one(&out, 3, "file", Field::B);
@@ -361,13 +367,15 @@ mod tests {
     fn exfat_class_follows_event_resolution() {
         let ev = events("exfat", FsType::Exfat);
         let out = classify(&gt("exfat"), &ev, "exfat");
-        // a_copy.txt B = 02:26:43.000, window [43.0628 - r, 43.1301 + r]: inside only if r >= 1 s.
+        // a_copy.txt B = 02:26:43.000 is a floor of the true time, window (43.0628 - r, 43.1301]: inside
+        // only if r > 62.8 ms; the expectation comes from the declared resolution, not from the classifier.
         let c = one(&out, 6, "file", Field::B);
-        let want = if c.resolution_ns >= 1_000_000_000 { Class::Coarse } else { Class::Differs };
-        assert_eq!(c.class, want);
+        let table = crate::timeline::RESOLUTION_NS.iter().find(|(f, _)| *f == FsType::Exfat).unwrap().1;
+        assert_eq!(c.resolution_ns, table[Field::B as usize]);
+        assert_eq!(c.class, Class::Coarse);
         assert_eq!(one(&out, 3, "file", Field::B).path, "b_renamed.bin");
-        assert_eq!(one(&out, 9, "entry", Field::M).recovered, Some(false));
-        assert_eq!(one(&out, 12, "entry", Field::M).recovered, Some(true));
+        assert_eq!(one(&out, 9, "entry_presence", Field::M).recovered, Some(false));
+        assert_eq!(one(&out, 12, "entry_presence", Field::M).recovered, Some(true));
     }
 
     fn ev(path: &str, field: Field, secs: i64, nanos: u32, res: u64) -> Event {
@@ -400,13 +408,36 @@ mod tests {
     #[test]
     fn differs_reports_delta_to_nearest_edge() {
         let g = [row(1, "create", "f", "", 100, 101)];
-        // B 4.5 s after the window end (+100 ns slack): 4.4999999 s -> 4500 ms; M 2 s before the start (1.9999999 s -> 2000 ms).
+        // B 4.5 s after the window end (no upper slack): 4500 ms; M 2 s before the start (1.9999999 s -> 2000 ms).
         let events = [ev("f", Field::B, 105, 500_000_000, 100), ev("f", Field::M, 98, 0, 100)];
         let out = classify(&g, &events, "ntfs");
         let b = one(&out, 1, "file", Field::B);
         assert_eq!((b.class, b.delta_ms), (Class::Differs, Some(4500)));
         let m = one(&out, 1, "file", Field::M);
         assert_eq!((m.class, m.delta_ms), (Class::Differs, Some(-2000)));
+    }
+
+    #[test]
+    fn window_is_open_below_and_closed_above() {
+        let g = [row(1, "create", "f", "", 100, 101)];
+        let at = |secs, nanos, res| classify(&g, &[ev("f", Field::B, secs, nanos, res)], "ntfs")[0].class;
+        // Upper edge inclusive, a floored time above the end is outside; lower edge start - r exclusive.
+        assert_eq!(at(101, 0, 1_000_000_000), Class::Coarse);
+        assert_eq!(at(102, 0, 1_000_000_000), Class::Differs);
+        assert_eq!(at(101, 1, 100), Class::Differs);
+        assert_eq!(at(99, 0, 1_000_000_000), Class::Differs);
+        assert_eq!(at(99, 1, 1_000_000_000), Class::Coarse);
+    }
+
+    #[test]
+    fn directory_m_ignores_modify_and_access() {
+        let g = [row(1, "mkdir", "d", "", 10, 11), row(2, "create", "d/f", "", 20, 21), row(3, "modify", "d/f", "", 30, 31), row(4, "access", "d/f", "", 40, 41)];
+        assert_eq!(touched(&g, &g[2]), Vec::<String>::new());
+        assert_eq!(touched(&g, &g[3]), Vec::<String>::new());
+        // The create (seq 2) is still the last op touching d.
+        let events = [ev("d", Field::M, 20, 500, 100)];
+        let out = classify(&g, &events, "ntfs");
+        assert_eq!(one(&out, 2, "parent", Field::M).class, Class::Match);
     }
 
     #[test]
@@ -424,5 +455,11 @@ mod tests {
         let events = [ev("s", Field::M, 10, 500, 100), ev("d", Field::M, 50, 0, 100)];
         let c = classify(&g, &events, "ntfs");
         assert_eq!(one(&c, 2, "preserved", Field::M).class, Class::Differs);
+        // FAT-like r = 2 s: equal after flooring is coarse, 1 s apart across a 2 s boundary differs.
+        let events = [ev("s", Field::M, 11, 0, 2_000_000_000), ev("d", Field::M, 10, 0, 2_000_000_000)];
+        assert_eq!(one(&classify(&g, &events, "ntfs"), 2, "preserved", Field::M).class, Class::Coarse);
+        let events = [ev("s", Field::M, 11, 0, 2_000_000_000), ev("d", Field::M, 9, 0, 2_000_000_000)];
+        let c = classify(&g, &events, "ntfs");
+        assert_eq!((one(&c, 2, "preserved", Field::M).class, one(&c, 2, "preserved", Field::M).delta_ms), (Class::Differs, Some(-2000)));
     }
 }
