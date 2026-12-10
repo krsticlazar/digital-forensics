@@ -69,7 +69,7 @@ case $fs in
     ;;
   exfat)
     command -v mkfs.exfat >/dev/null || { printf 'ERROR: mkfs.exfat is required\n' >&2; exit 1; }
-    sudo -n mkfs.exfat "$image"
+    sudo -n mkfs.exfat -L DFLAB "$image"
     ;;
   ntfs)
     command -v mkfs.ntfs >/dev/null || { printf 'ERROR: mkfs.ntfs is required\n' >&2; exit 1; }
