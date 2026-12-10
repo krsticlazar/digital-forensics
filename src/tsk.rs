@@ -61,8 +61,17 @@ fn run_tool_timeout(name: &str, args: &[&str], timeout: Duration) -> Result<(i32
         }
         thread::sleep(Duration::from_millis(20));
     };
+    let Some(code) = status.code() else {
+        #[cfg(unix)]
+        let signal = std::os::unix::process::ExitStatusExt::signal(&status).unwrap_or(0);
+        #[cfg(not(unix))]
+        let signal = 0;
+        bail!(
+            "`{name}` was killed by signal {signal} (possible crash; for E01 images see docs/tsk-limitations.md section 9, export to raw with ewfexport)"
+        );
+    };
     let text = |h: thread::JoinHandle<Vec<u8>>| String::from_utf8_lossy(&h.join().unwrap_or_default()).into_owned();
-    Ok((status.code().unwrap_or(-1), text(out), text(err)))
+    Ok((code, text(out), text(err)))
 }
 
 /// Runs a TSK tool and returns stdout; a non-zero exit is an error carrying stderr.
@@ -245,6 +254,13 @@ Units are in 512-byte sectors
         assert!(error.to_string().contains("`sleep` timed out after 1 s"));
         let (code, out, _) = run_tool_timeout("echo", &["hi"], Duration::from_secs(5)).unwrap();
         assert_eq!((code, out.as_str()), (0, "hi\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tool_killed_by_signal_is_an_error() {
+        let error = run_tool_timeout("sh", &["-c", "kill -SEGV $$"], Duration::from_secs(5)).unwrap_err();
+        assert!(error.to_string().contains("`sh` was killed by signal 11"), "{error}");
     }
 
     fn sector(at: usize, text: &[u8]) -> [u8; 512] {
