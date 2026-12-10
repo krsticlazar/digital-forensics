@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::File,
+    fs::{canonicalize, File},
     io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -57,17 +57,24 @@ fn sha256(path: &Path) -> io::Result<String> {
 }
 
 fn check_file(check: &Path, image: &Path, digest: &str) -> io::Result<bool> {
+    let canonical_image = canonicalize(image)?;
     let reader = BufReader::new(File::open(check)?);
     for line in reader.lines() {
         let line = line?;
-        let Some((expected, path)) = line.split_once("  ") else {
+        let Some((expected, entry)) = line.split_once(' ') else {
             continue;
         };
-        if Path::new(path) == image {
+        let Some(path) = entry.strip_prefix([' ', '*']) else {
+            continue;
+        };
+        if canonicalize(path).is_ok_and(|path| path == canonical_image) {
             return Ok(expected == digest);
         }
     }
-    Ok(false)
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("{}: no checksum entry in {}", image.display(), check.display()),
+    ))
 }
 
 fn main() -> ExitCode {
@@ -144,6 +151,40 @@ mod tests {
         );
         assert!(!check_file(&check, &image, &sha256(&image).unwrap()).unwrap());
         fs::remove_file(image).unwrap();
+        fs::remove_file(check).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn binary_checksum_matches_image_alias() {
+        let image = fixture("image with spaces", b"abc");
+        let alias = image.with_extension("alias");
+        std::os::unix::fs::symlink(&image, &alias).unwrap();
+        let digest = sha256(&image).unwrap();
+        let check = fixture(
+            "check",
+            format!("{digest} *{}\n", image.display()).as_bytes(),
+        );
+        assert!(check_file(&check, &alias, &digest).unwrap());
+        fs::remove_file(alias).unwrap();
+        fs::remove_file(image).unwrap();
+        fs::remove_file(check).unwrap();
+    }
+
+    #[test]
+    fn missing_checksum_entry_is_an_error() {
+        let image = fixture("image", b"abc");
+        let other = fixture("other", b"abc");
+        let digest = sha256(&image).unwrap();
+        let check = fixture(
+            "check",
+            format!("{digest}  {}\n", other.display()).as_bytes(),
+        );
+        let error = check_file(&check, &image, &digest).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(error.to_string().contains("no checksum entry"));
+        fs::remove_file(image).unwrap();
+        fs::remove_file(other).unwrap();
         fs::remove_file(check).unwrap();
     }
 
