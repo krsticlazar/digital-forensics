@@ -57,10 +57,13 @@ read -r -p "Retype the device path to confirm [$DEV]: " ANS
 [ ! -L "$OUT_ARG" ] || die "output is a symlink: $OUT_ARG"
 [ ! -e "$OUT_ARG" ] || die "output already exists: $OUT_ARG"
 OUT_DIR=$(realpath -e -- "$(dirname -- "$OUT_ARG")") || die "output directory missing"
-OUT="$OUT_DIR/$(basename -- "$OUT_ARG")"
+OUT_NAME=$(basename -- "$OUT_ARG")
+OUT="$OUT_DIR/$OUT_NAME"
 case "$OUT" in /dev|/dev/*) die "output under /dev" ;; esac
 [ -w "$OUT_DIR" ] || die "output directory not writable"
-OUT_BASE=${OUT%.*}; [ "$OUT_BASE" != "$OUT" ] || OUT_BASE=$OUT.e01
+OUT_STEM=${OUT_NAME%.*}
+OUT_BASE=$OUT.e01
+if [ -n "$OUT_STEM" ] && [ "$OUT_STEM" != "$OUT_NAME" ]; then OUT_BASE="$OUT_DIR/$OUT_STEM"; fi
 LOG=$OUT.log
 [ ! -e "$LOG" ] && [ ! -L "$LOG" ] || die "log already exists: $LOG"
 if [ "$E01" -eq 1 ]; then
