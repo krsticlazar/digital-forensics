@@ -7,11 +7,13 @@ image=$(realpath -- "$1")
 out=$2
 [[ -f $image && -r $image ]] || { echo "ERROR: image is not a readable regular file" >&2; exit 1; }
 [[ ! -e $out ]] || { echo "ERROR: output path already exists: $out" >&2; exit 1; }
-for tool in realpath mktemp mkdir mv rm sha256sum mmls fsstat fls istat mactime awk sort sed timeout; do
+for tool in realpath mktemp mkdir mv rm sha256sum mmls fsstat fls istat mactime awk sort timeout; do
     command -v "$tool" >/dev/null || { echo "ERROR: required tool missing: $tool" >&2; exit 1; }
 done
 
 export TZ=UTC
+# literal replacement: paths may contain '|' or sed metacharacters
+redact() { local l; while IFS= read -r l || [[ -n $l ]]; do printf '%s\n' "${l//"$image"/<IMAGE>}"; done <"$1"; }
 mkdir -p -- "$out"
 tmp=$(mktemp -d)
 preserve_out=0
@@ -39,10 +41,10 @@ else
     if run_fsstat "$image" >"$tmp/fsstat.txt" 2>"$tmp/fsstat.err"; then
         printf 'Expected: unpartitioned raw filesystem image; mmls exit status %s.\n' "$mmls_status" >"$out/mmls.txt"
         printf 'mmls diagnostic (paths redacted):\n' >>"$out/mmls.txt"
-        sed "s|$image|<IMAGE>|g" "$tmp/mmls.txt" >>"$out/mmls.txt"
+        redact "$tmp/mmls.txt" >>"$out/mmls.txt"
     else
-        sed "s|$image|<IMAGE>|g" "$tmp/mmls.txt" >"$out/mmls.txt"
-        sed "s|$image|<IMAGE>|g" "$tmp/fsstat.err" >&2
+        redact "$tmp/mmls.txt" >"$out/mmls.txt"
+        redact "$tmp/fsstat.err" >&2
         echo "ERROR: mmls failed and fsstat could not confirm a raw filesystem" >&2
         exit 1
     fi
@@ -50,14 +52,14 @@ fi
 
 if [[ ! -s $tmp/fsstat.txt ]]; then
     run_fsstat "$image" >"$tmp/fsstat.txt" 2>"$tmp/fsstat.err" || {
-        sed "s|$image|<IMAGE>|g" "$tmp/fsstat.err" >&2
+        redact "$tmp/fsstat.err" >&2
         echo "ERROR: fsstat failed" >&2
         exit 1
     }
 fi
 mv -- "$tmp/fsstat.txt" "$out/fsstat.txt"
 fls -r -m / "$image" >"$tmp/body.txt" 2>"$tmp/fls.err" || {
-    sed "s|$image|<IMAGE>|g" "$tmp/fls.err" >&2
+    redact "$tmp/fls.err" >&2
     echo "ERROR: fls failed" >&2
     exit 1
 }
@@ -68,14 +70,14 @@ awk '{ n=split($0, f, /\|/); i=n-8; m=n-7; if (n >= 11 && f[i] ~ /^[0-9]+(-[0-9]
 while IFS= read -r inode; do
     [[ -n $inode ]] || continue
     istat "$image" "$inode" >"$tmp/istat-$inode.txt" 2>"$tmp/istat.err" || {
-        sed "s|$image|<IMAGE>|g" "$tmp/istat.err" >&2
+        redact "$tmp/istat.err" >&2
         echo "ERROR: istat failed for inode $inode" >&2
         exit 1
     }
     mv -- "$tmp/istat-$inode.txt" "$out/istat-$inode.txt"
 done <"$tmp/inodes.txt"
 mactime -b "$out/body.txt" -d -z UTC >"$tmp/mactime.txt" 2>"$tmp/mactime.err" || {
-    sed "s|$image|<IMAGE>|g" "$tmp/mactime.err" >&2
+    redact "$tmp/mactime.err" >&2
     echo "ERROR: mactime failed" >&2
     exit 1
 }

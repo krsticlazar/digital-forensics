@@ -19,6 +19,8 @@ image=$(realpath -e -- "$1") || { printf 'ERROR: cannot resolve IMAGE\n' >&2; ex
 [[ -f $image ]] || { printf 'ERROR: IMAGE must be a regular file\n' >&2; exit 1; }
 
 out_file=${2:-}
+out_path=
+out_created=0
 if [[ -n $out_file ]]; then
   [[ ! -L $out_file && ! -e $out_file ]] || { printf 'ERROR: OUT_FILE must not exist or be a symlink: %s\n' "$out_file" >&2; exit 1; }
   out_dir=$(realpath -e -- "$(dirname -- "$out_file")") || { printf 'ERROR: OUT_FILE directory does not exist\n' >&2; exit 1; }
@@ -26,6 +28,7 @@ if [[ -n $out_file ]]; then
   [[ $out_path != /dev && $out_path != /dev/* ]] || { printf 'ERROR: OUT_FILE must be outside /dev\n' >&2; exit 1; }
   set -o noclobber
   exec >"$out_path"
+  out_created=1
 fi
 
 sha_of() { sha256sum -- "$1" | cut -d' ' -f1; }
@@ -44,6 +47,8 @@ cleanup() {
   if (( mounted )); then umount -- "$mnt" || status=1; fi
   if (( loop_owned )); then losetup -d -- "$loop" || status=1; fi
   rm -rf -- "$work"
+  # only a file this run created (noclobber guaranteed it did not exist); a failed run leaves no partial output
+  if (( status != 0 && out_created )); then rm -f -- "$out_path"; fi
   exit "$status"
 }
 trap cleanup EXIT
