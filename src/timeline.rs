@@ -54,9 +54,11 @@ const SEC: u64 = 1_000_000_000;
 const MS: u64 = 1_000_000;
 
 /// The one precision table: resolution in ns for fields [B, M, A, C]; 0 = field does not exist.
-/// FAT32 B stays 2 s until step 2.7 proves TSK reports centiseconds (owner decision 1).
+/// FAT32 B is 1 s: TSK adds the whole-second part of ctimeten (fat32 istat-8 Created 23:23:13 vs
+/// written 23:23:12) but does not expose centiseconds. M stays 2 s, A 1 day.
+/// exFAT B/M carry 10 ms resolution but TSK reports .000 (owner decision pending, unchanged).
 const RESOLUTION_NS: [(FsType, [u64; 4]); 3] = [
-    (FsType::Fat32, [2 * SEC, 2 * SEC, 86_400 * SEC, 0]),
+    (FsType::Fat32, [SEC, 2 * SEC, 86_400 * SEC, 0]),
     (FsType::Exfat, [10 * MS, 10 * MS, 2 * SEC, 0]),
     (FsType::Ntfs, [100, 100, 100, 100]),
 ];
@@ -278,8 +280,34 @@ fn create_new(path: &Path) -> Result<File> {
         .with_context(|| format!("cannot create {}", path.display()))
 }
 
-/// Builds `timeline.csv`, `body.txt` and `hash.txt` in `out`; Ok(false) means the image hash changed.
-pub fn run(image: &Path, out: &Path, offset: Option<u64>) -> Result<bool> {
+/// What a finished run found: whether the image hash held and how many istat calls failed.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub hash_ok: bool,
+    pub istat_failed: usize,
+    pub istat_total: usize,
+}
+
+impl Outcome {
+    /// 0 clean, 1 image hash changed (wins), 3 istat failures (sub-second values may be missing).
+    pub fn exit_code(&self) -> u8 {
+        match (self.hash_ok, self.istat_failed) {
+            (false, _) => 1,
+            (true, 0) => 0,
+            (true, _) => 3,
+        }
+    }
+}
+
+/// Writes `hash.txt` and summarises the run.
+fn finish(hash_file: &Path, before: &str, after: &str, istat_failed: usize, istat_total: usize) -> Result<Outcome> {
+    create_new(hash_file)?.write_all(hash_txt(before, after).as_bytes())?;
+    Ok(Outcome { hash_ok: before == after, istat_failed, istat_total })
+}
+
+/// Builds `timeline.csv`, `body.txt` and `hash.txt` in `out`. On failure the files this run
+/// created are removed so the next run is not refused.
+pub fn run(image: &Path, out: &Path, offset: Option<u64>) -> Result<Outcome> {
     if !fs::metadata(image).is_ok_and(|m| m.is_file()) {
         return Err(Usage(format!("{} is not a regular file", image.display())).into());
     }
@@ -288,6 +316,17 @@ pub fn run(image: &Path, out: &Path, offset: Option<u64>) -> Result<bool> {
         return Err(Usage(format!("{} already exists; refusing to overwrite", f.display())).into());
     }
     fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
+    let result = build(image, offset, &files);
+    if result.is_err() {
+        // None of the three existed before this run, so any present now was created by it.
+        for f in &files {
+            let _ = fs::remove_file(f);
+        }
+    }
+    result
+}
+
+fn build(image: &Path, offset: Option<u64>, files: &[std::path::PathBuf; 3]) -> Result<Outcome> {
     let before = crate::sha256(image).with_context(|| format!("cannot hash {}", image.display()))?;
 
     let img = image.to_string_lossy();
@@ -299,20 +338,25 @@ pub fn run(image: &Path, out: &Path, offset: Option<u64>) -> Result<bool> {
     let body = parse_body(&body_text)?;
 
     let mut istats = Vec::new();
-    for inode in istat_inodes(&body) {
-        let parsed = tsk::run_tool("istat", &["-o", &off, &img, &inode])
+    let inodes = istat_inodes(&body);
+    let mut failed = 0;
+    for inode in &inodes {
+        let parsed = tsk::run_tool("istat", &["-o", &off, &img, inode])
             .and_then(|text| parse_istat(&text, fs_type));
         match parsed {
             Ok(i) => istats.push(i),
-            Err(e) => eprintln!("dftimeline: warning: istat {inode}: {e:#}"),
+            Err(e) => {
+                failed += 1;
+                eprintln!("dftimeline: warning: istat {inode}: {e:#}");
+            }
         }
     }
+    eprintln!("istat: {failed} of {} failed", inodes.len());
     let events = build_events(fs_type, &body, &istats);
     write_timeline_csv(&events, create_new(&files[0])?)?;
 
     let after = crate::sha256(image).with_context(|| format!("cannot hash {}", image.display()))?;
-    create_new(&files[2])?.write_all(hash_txt(&before, &after).as_bytes())?;
-    Ok(before == after)
+    finish(&files[2], &before, &after, failed, inodes.len())
 }
 
 #[cfg(test)]
@@ -348,6 +392,33 @@ mod tests {
         let hex = want.lines().next().unwrap().strip_prefix("before=").unwrap();
         assert_eq!(hash_txt(hex, hex), want);
         assert!(hash_txt("a", "b").ends_with("result=MISMATCH\n"));
+    }
+
+    #[test]
+    fn exit_codes_and_mismatch_hash_file() {
+        let dir = temp_dir("exit");
+        let ok = finish(&dir.join("match.txt"), "a", "a", 0, 5).unwrap();
+        assert_eq!((ok.hash_ok, ok.exit_code()), (true, 0));
+        let bad = finish(&dir.join("mismatch.txt"), "a", "b", 0, 5).unwrap();
+        assert_eq!((bad.hash_ok, bad.exit_code()), (false, 1));
+        assert!(fs::read_to_string(dir.join("mismatch.txt")).unwrap().ends_with("result=MISMATCH\n"));
+        let partial = finish(&dir.join("partial.txt"), "a", "a", 2, 5).unwrap();
+        assert_eq!((partial.istat_failed, partial.istat_total, partial.exit_code()), (2, 5, 3));
+        // A changed image outranks istat failures.
+        assert_eq!(Outcome { hash_ok: false, istat_failed: 2, istat_total: 5 }.exit_code(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_run_removes_its_outputs() {
+        let dir = temp_dir("cleanup");
+        let image = dir.join("img");
+        fs::write(&image, vec![0; 1024]).unwrap();
+        let out = dir.join("out");
+        // An all-zero image gives an unsupported/failed TSK run (or no TSK at all): either way an error.
+        assert!(run(&image, &out, Some(0)).is_err());
+        assert!(fs::read_dir(&out).unwrap().next().is_none());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -391,7 +462,7 @@ mod tests {
         assert_eq!((m[0].ts, m[0].resolution_ns, m[0].source.as_str()), (Ts { secs: 1796858614, nanos: 0 }, 2_000_000_000, "istat"));
         assert_eq!((m[0].flag.as_deref(), m[0].utc_offset_min, m[0].fs.as_str()), (None, Some(0), "fat32"));
         assert_eq!(pick(&ev, "/c.txt", None, Field::A)[0].resolution_ns, 86_400_000_000_000);
-        assert_eq!(pick(&ev, "/c.txt", None, Field::B)[0].resolution_ns, 2_000_000_000);
+        assert_eq!(pick(&ev, "/c.txt", None, Field::B)[0].resolution_ns, 1_000_000_000);
         assert!(pick(&ev, "/c.txt", None, Field::C).is_empty());
     }
 

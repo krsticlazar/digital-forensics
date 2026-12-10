@@ -110,10 +110,16 @@ fn main() -> ExitCode {
             }
         },
         Command::Timeline { image, out, offset } => match timeline::run(&image, &out, offset) {
-            Ok(true) => ExitCode::SUCCESS,
-            Ok(false) => {
-                eprintln!("dftimeline: image hash changed during the run (see hash.txt)");
-                ExitCode::from(1)
+            Ok(outcome) => {
+                if !outcome.hash_ok {
+                    eprintln!("dftimeline: image hash changed during the run (see hash.txt)");
+                } else if outcome.istat_failed > 0 {
+                    eprintln!(
+                        "dftimeline: {} of {} istat calls failed; outputs written but sub-second values may be missing",
+                        outcome.istat_failed, outcome.istat_total
+                    );
+                }
+                ExitCode::from(outcome.exit_code())
             }
             Err(error) => {
                 eprintln!("dftimeline: {error:#}");
