@@ -1,0 +1,9 @@
+# fls -r -m / on the labelled exFAT lab image (tests/fixtures/exfat/hash.txt), same image, two host time zones.
+# Columns: md5|name|inode|mode|uid|gid|size|atime|mtime|ctime|crtime
+# Under UTC the body line matches tests/fixtures/exfat/body.txt; Belgrade shifts every value by 3600 s (wall clock read as local time).
+TZ=UTC
+0|/c.txt|522|r/rrwxrwxrwx|0|0|13|1796869614|1796869616|0|1796869615
+0|/b_renamed.bin|525|r/rrwxrwxrwx|0|0|1048576|1796869606|1796869593|0|1796869593
+TZ=Europe/Belgrade
+0|/c.txt|522|r/rrwxrwxrwx|0|0|13|1796866014|1796866016|0|1796866015
+0|/b_renamed.bin|525|r/rrwxrwxrwx|0|0|1048576|1796866006|1796865993|0|1796865993

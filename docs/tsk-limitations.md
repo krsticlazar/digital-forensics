@@ -1,6 +1,6 @@
 # TSK limitations and compensation
 
-Evidence base: The Sleuth Kit 4.15.0 (`fls`, `istat`, `fsstat`, `mmls`) on the three synthetic lab images (FAT32, exFAT, NTFS), the fixtures in `tests/fixtures/<fs>/` (`body.txt`, `istat-*.txt`, `groundtruth.csv`), Linux-driver `stat` values from `scripts/crosscheck.sh`, and a read-only raw dump of the on-disk directory entries of the FAT32 and exFAT lab images (image hashes unchanged). All TSK calls use `TZ=UTC`. Ground-truth (GT) times are the scenario log with nanosecond stamps.
+Evidence base: The Sleuth Kit 4.15.0 (`fls`, `istat`, `fsstat`, `mmls`) on the three synthetic lab images (FAT32, exFAT, NTFS), the fixtures in `tests/fixtures/<fs>/` (`body.txt`, `istat-*.txt`, `groundtruth.csv`), Linux-driver `stat` values from `scripts/crosscheck.sh` (`tests/fixtures/evidence/crosscheck-*.txt`), and a read-only raw dump of the on-disk directory entries of the FAT32 and exFAT lab images, image hashes unchanged (`tests/fixtures/evidence/fat32-direntries.txt`, `exfat-direntries.txt`). Claims without a file in the repo are marked "lab note (not reproducible from the repo)". All TSK calls use `TZ=UTC`. Ground-truth (GT) times are the scenario log with nanosecond stamps.
 
 Sources: TSK source (`tsk/fs/exfatfs_meta.cpp`, `fatxxfs_meta.cpp`, `fatfs_meta.cpp`, `fatfs_utils.c`, `fs_name.cpp`, branch `develop-2025`, https://github.com/sleuthkit/sleuthkit/tree/develop-2025/tsk/fs); Microsoft exFAT specification (https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification); Linux kernel docs for exFAT and vfat (https://docs.kernel.org/filesystems/exfat.html, https://docs.kernel.org/filesystems/vfat.html). The spec section numbers and the field ranges below were checked against the raw dump, not only against the spec text.
 
@@ -15,7 +15,7 @@ Tool compensation / report flag: `timeline` takes sub-second values from `istat`
 
 ## 2. Does TSK report FAT create centiseconds?
 
-No. The FAT directory entry holds a create-time tenths byte (`ctimeten`, units of 10 ms, 0-199). Raw dump of the lab FAT32 image:
+No. The FAT directory entry holds a create-time tenths byte (`ctimeten`, units of 10 ms, 0-199). Raw dump of the lab FAT32 image (`tests/fixtures/evidence/fat32-direntries.txt`):
 
 | Entry | On-disk create | `ctimeten` | `istat` Created | GT create start |
 | --- | --- | --- | --- | --- |
@@ -23,7 +23,7 @@ No. The FAT directory entry holds a create-time tenths byte (`ctimeten`, units o
 | `b.bin` (deleted) | 23:23:12 | 116 | 23:23:13 (`istat-8`) | 23:23:13.163 |
 | `b_keep.bin` (deleted) | 23:23:24 | 154 | 23:23:25 (body) | 23:23:25.543 |
 
-The Linux vfat driver shows the true value: `stat %w` of `/c.txt` is `23:23:34.85`.
+The Linux vfat driver shows the true value: `stat %w` of `/c.txt` is `23:23:34.85` (`tests/fixtures/evidence/crosscheck-fat32.txt`).
 
 TSK source (`fatxxfs_dinode_copy`): `crtime = fatfs_dos_2_unix_time(cdate, ctime, ctimeten)` and `crtime_nano = fatfs_dos_2_nanosec(ctimeten)`. So TSK reads the byte and stores the nanoseconds in `TSK_FS_META`, but:
 - the whole-second part of `ctimeten` (values >= 100) is added to the seconds, which is why `b.bin` shows `13` although the DOS time field says `12` (create seconds can be odd, not only even);
@@ -31,13 +31,13 @@ TSK source (`fatxxfs_dinode_copy`): `crtime = fatfs_dos_2_unix_time(cdate, ctime
 
 FAT modify time has no tenths field: it is a 2 s DOS time, floored to an even second (`c.txt` modify happened at 35.96-36.01 s, stored and shown as `23:23:34`, error up to 2 s). FAT access time is a date only (`Accessed: 2026-12-09 00:00:00`).
 
-Tool compensation / report flag: record FAT create as whole seconds (1 s, not 2 s, as shown above), modify as 2 s, access as 1 day. Do not claim 10 ms for FAT create even though the disk has it. The architecture note "10 ms if TSK proves centiseconds" resolves to no (open decision 1: keep the coarse value). Flag in the report that the Linux driver shows centiseconds that TSK hides, so a mounted-view cross-check differs from TSK by up to 1 s on create.
+Tool compensation / report flag: record FAT create as whole seconds (1 s, not 2 s, as shown above), modify as 2 s, access as 1 day. Do not claim 10 ms for FAT create even though the disk has it. The architecture note "10 ms if TSK proves centiseconds" resolves to no: FAT32 B resolution is 1 s per this evidence (Orchestrator resolution 2026-12-10, review item 4); the 10 ms on disk stays hidden by TSK. Flag in the report that the Linux driver shows centiseconds that TSK hides, so a mounted-view cross-check differs from TSK by up to 1 s on create.
 
 ## 3. Does TSK apply or expose the exFAT UTC offset and 10 ms fields?
 
 Partly applies the 10 ms field, does not expose either.
 
-Raw dump of the lab exFAT image (labelled, the image behind `tests/fixtures/exfat`), file directory entries:
+Raw dump of the lab exFAT image (labelled, the image behind `tests/fixtures/exfat`), file directory entries (`tests/fixtures/evidence/exfat-direntries.txt`):
 
 | Entry | Create (DOS + 10 ms byte) | Modify (DOS + 10 ms byte) | Access (DOS) | UTC offset bytes |
 | --- | --- | --- | --- | --- |
@@ -55,7 +55,7 @@ TSK source (`exfatfs_copy_file_inode`): `mtime`/`crtime` get the whole seconds o
 Consequences:
 - The 10 ms value (`.39`, `.47`, `.80`) is lost; shown seconds are the floor of the true time (`b_renamed.bin` true 33.80 shows 33).
 - exFAT access time has no 10 ms field and 2 s resolution, and TSK adds no increment to it, so the shown access time can precede the create time (`c.txt`: Accessed `:54`, Created `:55`). This is not a tool error.
-- FAT/exFAT times are local time by definition. TSK interprets the wall-clock value in the process time zone: the same exFAT image gives `fls -m` mtime `1796869616` under `TZ=UTC` and `1796866016` under `TZ=Europe/Belgrade` (3600 s apart), and `istat` prints the same wall clock with the label `(CET)`. NTFS is true UTC and converts correctly. The on-disk offset (`0x80`, UTC+0) is ignored. `TZ=UTC` is correct for the lab images only because the disk offset is 0; an image written with a non-zero offset would be shifted wrongly and TSK gives no warning.
+- FAT/exFAT times are local time by definition. TSK interprets the wall-clock value in the process time zone: the same exFAT image gives `fls -m` mtime `1796869616` under `TZ=UTC` and `1796866016` under `TZ=Europe/Belgrade` (3600 s apart, `tests/fixtures/evidence/exfat-tz-compare.txt`), and `istat` prints the same wall clock with the label `(CET)` (lab note, not reproducible from the repo). NTFS is true UTC and converts correctly. The on-disk offset (`0x80`, UTC+0) is ignored. `TZ=UTC` is correct for the lab images only because the disk offset is 0; an image written with a non-zero offset would be shifted wrongly and TSK gives no warning.
 
 Decision needed (PLAN 2.7 Supervisor trigger 1 applies: TSK does not expose the exFAT 10 ms values or the UTC offset). Nothing has been implemented. Options:
 
@@ -67,6 +67,8 @@ Decision needed (PLAN 2.7 Supervisor trigger 1 applies: TSK does not expose the 
 | D. Read values from a mounted Linux view | Shows `.89` style values with `stat` | Needs root and a mount; forensically weaker; kernel exFAT behaviour differs from TSK; not usable offline |
 
 Tool compensation / report flag until decided: label every exFAT B/M row `resolution_ns` as 1 s (the value TSK really gives) or explicitly flag `10 ms not exposed by TSK`, never `10000000` with a `.000000000` fraction; print the offset column as unknown, not `0`.
+
+Known inconsistency, pending the owner's exFAT decision: `src/timeline.rs` currently emits exFAT B/M with `resolution_ns` 10 ms (`10000000`) while TSK gives `.000000000` fractions. The recommendation above is not yet implemented; the options are not changed here.
 
 ## 4. FAT deleted names
 
@@ -93,7 +95,7 @@ Tool compensation / report flag: keep both attributes as separate rows (`attr` =
 
 ## 6. Linux drivers versus Windows behaviour
 
-Seen in the lab crosscheck (mount `ro,noatime`, UTC options):
+Seen in the lab crosscheck (mount `ro,noatime`, UTC options; outputs in `tests/fixtures/evidence/crosscheck-{fat32,exfat,ntfs}.txt`, columns `path|birth|modify|access`):
 
 - vfat: `stat %x` is date only (`2026-12-09 00:00:00`), as on disk. `%w` carries centiseconds (`.85`). `tz=UTC` is required, otherwise local-time stamps are converted with the host zone. The mounted view omits deleted entries and the `$MBR`/`$FAT` pseudo files.
 - exFAT: the Linux driver shows 10 ms on create (`/c.txt` `%w` `.89`) and treats access time as 2 s (`%x` `...32.000`, earlier than `%w` `...32.89`). The kernel `time_offset` mount option is used only when a timestamp has no valid offset (docs.kernel.org, default 0); lab images all have a valid UTC+0 offset byte, so `time_offset=0` changes nothing. The crosscheck exFAT image is a different run from the fixture image (absolute times differ by about 2 h), so only the properties above, not the absolute values, were compared.
@@ -105,7 +107,7 @@ Tool compensation / report flag: the crosscheck compares live files only, create
 
 ## 7. Other quirks
 
-- `fsstat` hangs on some exFAT images. On the lab images `fsstat` exits 0 on FAT32 and on the labelled exFAT, and spins at 100% CPU until killed (`timeout 10` returns 124) on the exFAT image without a volume-label entry (task-015 `no-label`). No separate investigation report exists yet, so the root cause is under investigation. `fls -m` and `istat` work normally on the no-label image, and `fsstat -f exfat` also printed nothing within 10 s there, so forcing the type does not avoid the hang. Workaround: run every TSK call with a timeout, and detect the filesystem type another way than `fsstat` (for example the boot-sector signature `EXFAT   ` at byte 3).
+- Lab note (not reproducible from the repo; the images stay on the lab machine): `fsstat` hangs on some exFAT images. On the lab images `fsstat` exits 0 on FAT32 and on the labelled exFAT, and spins at 100% CPU until killed (`timeout 10` returns 124) on the exFAT image without a volume-label entry (task-015 `no-label`). No separate investigation report exists yet, so the root cause is under investigation. `fls -m` and `istat` work normally on the no-label image, and `fsstat -f exfat` also printed nothing within 10 s there, so forcing the type does not avoid the hang. Workaround: run every TSK call with a timeout, and detect the filesystem type another way than `fsstat` (for example the boot-sector signature `EXFAT   ` at byte 3).
 - `mmls` on an unpartitioned (filesystem-only) image prints nothing and exits 1 in TSK 4.15 (confirmed on all three lab images). The runner treats exit 1 with empty stderr as "no partition table, offset 0". The `mmls.txt` fixtures record this.
 - `(deleted-realloc)`: exFAT lists `/$OrphanFiles/$VOLUME_GUID (deleted-realloc)` with inode 516, the same inode as the live `/$VOLUME_GUID`. TSK prints it when the name entry is unallocated but the inode is allocated (`fs_name.cpp`). It is a duplicate name for a live inode, not a deleted file.
 - Slot reuse: the deleted `/a.txt` directory entry (FAT inode 6, exFAT entry 522) was reused by `c.txt` created three seconds later. TSK shows only `c.txt`; the deleted `a.txt` row cannot exist. GT rows for `a.txt` are therefore `missing` on FAT32 and exFAT; this is expected, not a tool fault. The same reuse hides the exact delete time (FAT and exFAT keep no deletion time).
@@ -117,11 +119,11 @@ Tool compensation / report flag: the crosscheck compares live files only, create
 
 ## 8. Confirmed precision versus the architecture table
 
-Architecture table (docs/ARCHITECTURE.md): FAT32 B 2 s (10 ms if proven), M 2 s, A 1 day; exFAT B/M 10 ms, A 2 s; NTFS 100 ns for all four. "Confirmed" is what TSK 4.15 shows (`istat`, body). "On disk" is what the raw bytes or the Linux driver show.
+Architecture table (docs/ARCHITECTURE.md): FAT32 B 1 s (10 ms on disk, hidden by TSK), M 2 s, A 1 day; exFAT B/M 10 ms, A 2 s; NTFS 100 ns for all four. "Confirmed" is what TSK 4.15 shows (`istat`, body). "On disk" is what the raw bytes or the Linux driver show.
 
 | Field | Filesystem | Architecture | Confirmed (TSK output) | On disk / other source | Differs? |
 | --- | --- | --- | --- | --- | --- |
-| B (create) | FAT32 | 2 s | 1 s (floor; odd seconds appear) | 10 ms (`ctimeten`, Linux `%w` .85) | Yes: TSK finer than the table in seconds (1 s), but not 10 ms; the table value 2 s is too coarse |
+| B (create) | FAT32 | 1 s | 1 s (floor; odd seconds appear) | 10 ms (`ctimeten`, Linux `%w` .85) | Yes: 10 ms not exposed by TSK |
 | M (write) | FAT32 | 2 s | 2 s (even second, floor) | 2 s | No |
 | A (access) | FAT32 | 1 day | 1 day (`00:00:00`) | 1 day | No |
 | C (change) | FAT32 | n/a | n/a (body ctime 0) | n/a | No |

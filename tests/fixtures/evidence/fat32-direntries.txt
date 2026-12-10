@@ -1,0 +1,12 @@
+# Raw 32-byte FAT32 directory entries, read-only scan of the lab image fat32.img
+# (sha256 46366d69cf7b01b67d319893ca7a5e622364182315bfbec48d2c9c83705d0cac, same as tests/fixtures/fat32/hash.txt).
+# Layout: name(0-10) attr(11) nt(12) ctimeten(13, units of 10 ms) ctime(14-15) cdate(16-17) adate(18-19) hi(20-21) mtime(22-23) mdate(24-25) cluster_lo(26-27) size(28-31)
+# C.TXT:      ctimeten 0x55 = 85,  ctime 0xbaf1 = 23:23:34 -> 23:23:34.85
+# b.bin (E5): ctimeten 0x74 = 116, ctime 0xbae6 = 23:23:12 -> 116 = 1 s + 16 -> 23:23:13.16
+# B_KEEP.BIN: ctimeten 0x9a = 154, ctime 0xbaec = 23:23:24 -> 154 = 1 s + 54 -> 23:23:25.54
+DOCS       44 4f 43 53 20 20 20 20 20 20 20 10 00 2a e3 ba 89 5d 89 5d 00 00 f3 ba 89 5d 03 00 00 00 00 00
+C       TXT 43 20 20 20 20 20 20 20 54 58 54 20 00 55 f1 ba 89 5d 89 5d 00 00 f1 ba 89 5d 06 10 0d 00 00 00
+?       BIN e5 20 20 20 20 20 20 20 42 49 4e 20 00 74 e6 ba 89 5d 89 5d 00 00 e6 ba 89 5d 05 00 00 00 10 00
+B_RENA~1BIN 42 5f 52 45 4e 41 7e 31 42 49 4e 20 00 74 e6 ba 89 5d 89 5d 00 00 e6 ba 89 5d 05 00 00 00 10 00
+A_COPY  TXT 41 5f 43 4f 50 59 20 20 54 58 54 20 00 2c eb ba 89 5d 89 5d 00 00 eb ba 89 5d 05 08 0f 00 00 00
+?_KEEP  BIN e5 5f 4b 45 45 50 20 20 42 49 4e 20 00 9a ec ba 89 5d 89 5d 00 00 e6 ba 89 5d 06 08 00 00 10 00

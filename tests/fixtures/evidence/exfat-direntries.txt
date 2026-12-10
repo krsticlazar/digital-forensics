@@ -1,0 +1,12 @@
+# Raw exFAT file directory entries (first 32 bytes of each entry set), read-only scan of the labelled lab image
+# (sha256 b53f8d8bf04c65fb074532706ee191b576fce0661140a5664d1a447a8b5f7e54, same as tests/fixtures/exfat/hash.txt).
+# Layout: type(0) secondary_count(1) checksum(2-3) attrs(4-5) rsvd(6-7) create ts(8-11, DOS) modify ts(12-15) access ts(16-19) create_10ms(20) modify_10ms(21) create_utc(22) modify_utc(23) access_utc(24)
+# type 0x85 = in use, 0x05 = deleted. 10 ms bytes are units of 10 ms (0-199). utc byte 0x80 = offset valid, UTC+0.
+# c.txt:         create_10ms 0x8b = 139, modify_10ms 0x2f = 47, utc 80 80 80
+# b_renamed.bin: create_10ms 0xb4 = 180, modify_10ms 0xb4 = 180, utc 80 80 80
+# docs:          create_10ms 0x56 = 86,  modify_10ms 0x9a = 154, utc 80 80 80
+# b_keep.bin:    create_10ms 0x0d = 13,  modify_10ms 0xb4 = 180, utc 80 80 80
+docs          85 02 9d 54 10 00 00 00 4d 13 8a 5d 5d 13 8a 5d 5d 13 8a 5d 56 9a 80 80 80 00 00 00 00 00 00 00
+c.txt         85 02 84 7d 20 00 00 00 5b 13 8a 5d 5c 13 8a 5d 5b 13 8a 5d 8b 2f 80 80 80 00 00 00 00 00 00 00
+b_renamed.bin 85 02 64 d7 20 00 00 00 50 13 8a 5d 50 13 8a 5d 57 13 8a 5d b4 b4 80 80 80 00 00 00 00 00 00 00
+b_keep.bin    05 02 06 63 20 00 00 00 57 13 8a 5d 50 13 8a 5d 50 13 8a 5d 0d b4 80 80 80 00 00 00 00 00 00 00
