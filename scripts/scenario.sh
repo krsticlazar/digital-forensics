@@ -62,11 +62,11 @@ run_event() {
   log_event "$seq" "$op" "$path" "$dest" "$start" "$end"
 }
 
+cd -- "$mount_dir"
 [[ ! -e docs && ! -L docs && ! -e a.txt && ! -L a.txt && ! -e b.bin && ! -L b.bin && ! -e b_renamed.bin && ! -L b_renamed.bin && ! -e c.txt && ! -L c.txt ]] || { printf 'ERROR: scenario paths already exist; refusing to overwrite\n' >&2; exit 1; }
 ( set -o noclobber; : > "$gt_file" ) || { printf 'ERROR: cannot create GT_CSV without clobbering\n' >&2; exit 1; }
 printf 'seq,op,path,dest,t_start_utc,t_end_utc\n' >> "$gt_file"
 seq=0
-cd -- "$mount_dir"
 
 run_event mkdir docs '' mkdir -- docs; sleep 3
 run_event create a.txt '' sh -c 'set -o noclobber; printf "alpha\n" > a.txt'; sleep 3
