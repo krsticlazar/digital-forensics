@@ -1,5 +1,11 @@
 use anyhow::{bail, Context, Result};
-use std::{io::ErrorKind, path::Path, process::Command};
+use std::{
+    io::{ErrorKind, Read},
+    path::Path,
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FsType {
@@ -8,22 +14,54 @@ pub enum FsType {
     Ntfs,
 }
 
+const TOOL_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Runs a TSK tool without a shell and returns (exit code, stdout, stderr).
+/// A tool still running after 120 s is killed and reported as an error.
 pub fn run_tool_status(name: &str, args: &[&str]) -> Result<(i32, String, String)> {
-    let output = Command::new(name)
+    run_tool_timeout(name, args, TOOL_TIMEOUT)
+}
+
+fn run_tool_timeout(name: &str, args: &[&str], timeout: Duration) -> Result<(i32, String, String)> {
+    let mut child = Command::new(name)
         .args(args)
         .env("TZ", "UTC")
         .env("LC_ALL", "C")
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| match e.kind() {
             ErrorKind::NotFound => anyhow::anyhow!("required tool `{name}` not found in PATH"),
             _ => anyhow::Error::new(e).context(format!("failed to run `{name}`")),
         })?;
-    Ok((
-        output.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    ))
+    // Drain both pipes on threads so a large output cannot block the tool while we poll.
+    fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    }
+    let out = drain(child.stdout.take().context("no stdout pipe")?);
+    let err = drain(child.stderr.take().context("no stderr pipe")?);
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().with_context(|| format!("failed to wait for `{name}`"))? {
+            break status;
+        }
+        if start.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!(
+                "`{name}` timed out after {} s (TSK hang, see docs/tsk-limitations.md)",
+                timeout.as_secs()
+            );
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let text = |h: thread::JoinHandle<Vec<u8>>| String::from_utf8_lossy(&h.join().unwrap_or_default()).into_owned();
+    Ok((status.code().unwrap_or(-1), text(out), text(err)))
 }
 
 /// Runs a TSK tool and returns stdout; a non-zero exit is an error carrying stderr.
@@ -169,6 +207,15 @@ Units are in 512-byte sectors
         ] {
             assert_eq!(parse_fs_type(text).unwrap(), want);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hung_tool_is_killed() {
+        let error = run_tool_timeout("sleep", &["30"], Duration::from_secs(1)).unwrap_err();
+        assert!(error.to_string().contains("`sleep` timed out after 1 s"));
+        let (code, out, _) = run_tool_timeout("echo", &["hi"], Duration::from_secs(5)).unwrap();
+        assert_eq!((code, out.as_str()), (0, "hi\n"));
     }
 
     #[test]
