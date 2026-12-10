@@ -10,7 +10,7 @@ exec > >(tee "$log_file") 2>&1
 trap 'status=$?; trap - EXIT; if (( status == 0 )); then printf "RESULT: PASS\n"; else printf "RESULT: FAIL\n"; fi; exit "$status"' EXIT
 
 cd "$repo_root"
-git pull --ff-only
+git pull --ff-only || printf 'WARN: git pull --ff-only failed (local edits or detached HEAD); checks run on the current tree\n'
 
 for tool in fls istat fsstat mmls mactime sha256sum losetup blockdev; do
     if ! command -v "$tool" >/dev/null 2>&1; then

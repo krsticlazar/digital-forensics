@@ -61,6 +61,8 @@ OUT_NAME=$(basename -- "$OUT_ARG")
 OUT="$OUT_DIR/$OUT_NAME"
 case "$OUT" in /dev|/dev/*) die "output under /dev" ;; esac
 [ -w "$OUT_DIR" ] || die "output directory not writable"
+# raw name ending in .E01 would equal the ewfacquire output name (<stem>.E01) and overwrite the raw file
+if [ "$E01" -eq 1 ] && [[ "${OUT_NAME,,}" == *.e01 ]]; then die "with --e01 the raw name must not end in .E01 (collides with the E01 output); use e.g. ${OUT_NAME%.*}.dd"; fi
 OUT_STEM=${OUT_NAME%.*}
 OUT_BASE=$OUT.e01
 if [ -n "$OUT_STEM" ] && [ "$OUT_STEM" != "$OUT_NAME" ]; then OUT_BASE="$OUT_DIR/$OUT_STEM"; fi
