@@ -8,7 +8,9 @@ Slike dokaza se ne čuvaju u Git-u. Analiza ih otvara samo za čitanje, a SHA-25
 
 ## Kali Linux
 
-Iz korena repozitorijuma pokrenuti `bash scripts/kali-check.sh`. Skripta radi iz bilo kog direktorijuma, proverava alate, gradi program i pokreće testove. Dostupne komande su `hash`, `timeline`, `compare` i `diff`.
+Pokrenuti `bash scripts/kali-check.sh` iz korena repozitorijuma ili navesti putanju do skripte iz drugog direktorijuma. Skripta proverava alate, gradi program i pokreće testove.
+
+Komanda `hash` računa SHA-256 heš slike i prihvata `--check` za proveru prema sačuvanom hešu. Komande `timeline`, `compare` i `diff` su planirane.
 
 Tehnologije: Rust, The Sleuth Kit, dd/ewfacquire, SHA-256, FAT32/exFAT/NTFS i Bash.
 
