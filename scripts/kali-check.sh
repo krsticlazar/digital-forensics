@@ -47,12 +47,15 @@ smoke_acquire_partition() {
         { printf 'WARN: smoke test skipped, sfdisk failed\n'; return 0; }
     # random content so the hash proves the partition region was read
     dd if=/dev/urandom of="$tmp/disk.img" bs=$sector seek=$start count=$count conv=notrunc status=none
-    loop=$(sudo losetup -r -P --find --show "$tmp/disk.img") ||
+    loop=$(sudo losetup -P --find --show "$tmp/disk.img") ||
         { loop=''; printf 'WARN: smoke test skipped, losetup failed\n'; return 0; }
     for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -b ${loop}p1 ]] && break; sleep 0.5; done
     [[ -b ${loop}p1 ]] || { printf 'WARN: smoke test skipped, %sp1 did not appear\n' "$loop"; return 0; }
+    sudo blockdev --setrw "${loop}p1" # new loops default to RO=1; start writable so the restore is observable
     printf '%sp1\n' "$loop" | sudo "$repo_root/scripts/acquire.sh" "${loop}p1" "$tmp/p1.dd" ||
         { printf 'SMOKE acquire partition: FAIL (acquire.sh exited non-zero)\n'; return 1; }
+    [[ $(sudo blockdev --getro "${loop}p1") == 0 ]] ||
+        { printf 'SMOKE acquire partition: FAIL (RO state not restored)\n'; return 1; }
     want=$(dd if="$tmp/disk.img" bs=$sector skip=$start count=$count status=none | sha256sum | cut -d' ' -f1)
     got=$(sudo sha256sum "$tmp/p1.dd" | cut -d' ' -f1)
     if [[ $got == "$want" ]]; then

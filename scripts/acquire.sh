@@ -96,9 +96,14 @@ exec > >(tee -a "$LOG") 2>&1   # log next to the image
 echo "== acquire.sh $(date -u +%FT%TZ) dev=$DEV out=$OUT e01=$E01 =="
 
 # --- read-only first ---
+PREV_RO=$(blockdev --getro "$DEV") && [[ "$PREV_RO" =~ ^[01]$ ]] || { echo "FAILED: cannot read RO state of $DEV"; exit 3; }
+# restore the previous RO state on every exit path; a device that was already RO is never touched; keeps the exit status
+restore_ro() { [ "$PREV_RO" = "0" ] && blockdev --setrw "$DEV" && echo "Device RO state restored (rw)."; return 0; }
+trap restore_ro EXIT
+trap 'exit 130' INT TERM HUP
 blockdev --setro "$DEV"
 [ "$(blockdev --getro "$DEV")" = "1" ] || { echo "FAILED: device is not read-only"; exit 3; }
-echo "Device set read-only."
+echo "Device set read-only (was RO=$PREV_RO)."
 
 fail() { echo "FAILED: $*"; echo "Partial output kept for inspection (not chmod'ed): $OUT"; exit 3; }
 trap 'echo "ABORTED (line $LINENO). Partial output, if any, kept: $OUT"' ERR
