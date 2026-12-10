@@ -21,6 +21,25 @@ enum Command {
         #[arg(long)]
         check: Option<PathBuf>,
     },
+    Timeline {
+        image: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        offset: Option<u64>,
+    },
+    Compare {
+        timeline_csv: PathBuf,
+        groundtruth_csv: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    Diff {
+        timeline_a: PathBuf,
+        timeline_b: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 fn sha256(path: &Path) -> io::Result<String> {
@@ -78,6 +97,10 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        _ => {
+            eprintln!("not implemented");
+            ExitCode::from(2)
+        }
     }
 }
 
@@ -122,5 +145,17 @@ mod tests {
         assert!(!check_file(&check, &image, &sha256(&image).unwrap()).unwrap());
         fs::remove_file(image).unwrap();
         fs::remove_file(check).unwrap();
+    }
+
+    #[test]
+    fn parses_each_subcommand() {
+        for args in [
+            vec!["dftimeline", "hash", "image.dd"],
+            vec!["dftimeline", "timeline", "image.dd", "--out", "out", "--offset", "1"],
+            vec!["dftimeline", "compare", "timeline.csv", "gt.csv", "--out", "out"],
+            vec!["dftimeline", "diff", "one.csv", "two.csv", "--out", "out"],
+        ] {
+            Cli::try_parse_from(args).unwrap();
+        }
     }
 }
