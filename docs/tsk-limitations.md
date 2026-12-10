@@ -137,7 +137,7 @@ Every "Yes" row needs a report flag and a note in `report.md`; the precision tab
 
 ## 9. E01 input on this Kali (TSK 4.15.0, libewf 20140816)
 
-On the Kali test machine (sleuthkit 4.15.0+dfsg-0kali1 linked against libewf2 20140816-2 and libbfio1 20170123-6; ewf-tools 20140816-2), `fls`, `fsstat` and `mmls` segfault (exit 139) on an `.E01` file, although `fls -i list` offers `ewf`. The crash reproduced on E01 images of both a real FAT32 and a real NTFS USB partition, so it is a library mismatch on this machine and not a property of the images. TSK on the raw image of the same media works, so `dftimeline timeline` cannot read the E01 directly here.
+On the Kali test machine (sleuthkit 4.15.0+dfsg-0kali1 linked against libewf2 20140816-2 and libbfio1 20170123-6; ewf-tools 20140816-2), `fls`, `fsstat` and `mmls` segfault (exit 139) on an `.E01` file, although `fls -i list` offers `ewf`. The crash reproduced on E01 images of both a real FAT32 and a real NTFS USB partition, so it is a library mismatch on this machine and not a property of the images. A synthetic reproduction (4 MiB `mkfs.vfat` image, `ewfacquire`, `fls`/`fsstat`/`mmls` exit 139, `ewfexport` raw sha256 equal to the source, package versions) is committed as `tests/fixtures/evidence/e01-segfault.txt`; the real-media runs are lab notes (observed 2026-12-10 on Kali) and are not reproducible from the repository. `dftimeline` reports such a crash as a TSK tool killed by a signal. TSK on the raw image of the same media works, so `dftimeline timeline` cannot read the E01 directly here.
 
 Acquisition is unaffected: `acquire.sh --e01` (`ewfacquire`) and `ewfverify` work, and `ewfverify` reports SUCCESS on both E01 files.
 

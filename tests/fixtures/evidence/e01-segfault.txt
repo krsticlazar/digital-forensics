@@ -1,0 +1,32 @@
+# Synthetic E01 crash transcript (Kali, 4 MiB FAT image made with mkfs.vfat; paths redacted)
+== versions
+ewf-tools 20140816-2+b2
+libewf2:amd64 20140816-2+b2
+sleuthkit 4.15.0+dfsg-0kali1
+== source sha256
+f1b39f9bbb1cd2f72485a9ab4929064cbc7934eb91dc6eed3df8be51145fe26c
+== ewfacquire -u -t e01 -f encase6 src.img
+rc=0
+Written: 4.0 MiB (4195620 bytes) in 0 second(s).
+MD5 hash calculated over data:		116e07355f73ffcb0bf902680ca70f70
+ewfacquire: SUCCESS
+== fls <SCRATCH>/e01.E01
+<script>: line 20: 94118 Segmentation fault         fls "$S/e01.E01"
+rc=139
+== fsstat
+<script>: line 20: 94119 Segmentation fault         fsstat "$S/e01.E01" > /dev/null 2>&1
+rc=139
+== mmls
+<script>: line 20: 94120 Segmentation fault         mmls "$S/e01.E01" > /dev/null 2>&1
+rc=139
+== ewfexport -u -f raw -t <SCRATCH>/export e01.E01
+rc=0
+== export sha256
+f1b39f9bbb1cd2f72485a9ab4929064cbc7934eb91dc6eed3df8be51145fe26c
+== fls on export.raw
+r/r 3:	SYNTH       (Volume Label Entry)
+v/v 130867:	$MBR
+v/v 130868:	$FAT1
+v/v 130869:	$FAT2
+V/V 130870:	$OrphanFiles
+rc=0
