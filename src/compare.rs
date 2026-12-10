@@ -43,7 +43,7 @@ pub struct Classified {
     pub seq: u32,
     pub op: String,
     pub path: String,
-    /// `file`, `file_fn` (NTFS $FILE_NAME), `parent` (parent directory), `preserved` (copy_preserve
+    /// `file`, `parent` (parent directory), `preserved` (copy_preserve
     /// M, expected equal to the source M) or `entry` (a deleted entry exists).
     pub role: String,
     pub field: Field,
@@ -146,7 +146,7 @@ fn expected(op: &str, ntfs: bool) -> Vec<(&'static str, Field)> {
         "access" => vec![("file", A)],
         "copy" => vec![("file", B), ("file", M), ("parent", M)],
         "copy_preserve" => vec![("file", B), ("preserved", M), ("parent", M)],
-        "rename" if ntfs => vec![("file", C), ("file_fn", C), ("parent", M)],
+        "rename" if ntfs => vec![("file", C), ("parent", M)],
         "rename" => vec![("parent", M)],
         "delete" => vec![("entry", Field::M), ("parent", M)],
         _ => vec![],
@@ -181,7 +181,9 @@ fn fallback_res(events: &[Event], field: Field) -> u64 {
 /// Classifies every expected (op, role, field). Time math is in i128 ns.
 /// shortcut: a directory's M is only the last change to it, so a directory-M expectation is emitted
 /// only for the last ground-truth op touching that directory; top-level parents (the root) are
-/// not in the body file and are skipped. FN is only checked for rename.
+/// not in the body file and are skipped. A create/copy file M is likewise emitted only if no later
+/// `modify` of that file overwrites it. No `$FILE_NAME` expectation: ntfs-3g leaves FN times at their
+/// creation values after a rename (docs/tsk-limitations.md section 5).
 pub fn classify(gt: &[GtRow], events: &[Event], fs: &str) -> Vec<Classified> {
     let ntfs = fs == "ntfs";
     let mut out = Vec::new();
@@ -190,14 +192,14 @@ pub fn classify(gt: &[GtRow], events: &[Event], fs: &str) -> Vec<Classified> {
         for (role, field) in expected(&row.op, ntfs) {
             let path = if role == "parent" { parent(&tgt).to_owned() } else { tgt.clone() };
             let dir_m = field == Field::M && (role == "parent" || (role == "file" && row.op == "mkdir"));
-            if path.is_empty() || (dir_m && gt.iter().any(|r| r.seq > row.seq && touched(gt, r).contains(&path))) {
+            let file_m = field == Field::M
+                && role == "file"
+                && matches!(row.op.as_str(), "create" | "copy")
+                && gt.iter().any(|r| r.seq > row.seq && r.op == "modify" && target(gt, r) == tgt);
+            if path.is_empty() || file_m || (dir_m && gt.iter().any(|r| r.seq > row.seq && touched(gt, r).contains(&path))) {
                 continue;
             }
-            let attr = match (role, ntfs) {
-                ("file_fn", _) => Some(Attr::Fn),
-                (_, true) => Some(Attr::Si),
-                _ => None,
-            };
+            let attr = ntfs.then_some(Attr::Si);
             out.push(classify_one(gt, events, row, role, field, &path, attr));
         }
     }
@@ -320,9 +322,10 @@ mod tests {
         assert_eq!(c.event_time, Some(Ts { secs: 1_796_864_072, nanos: 793_373_200 }));
         // rename: SI C of b_renamed.bin = 00:54:39.0564370 inside the window.
         assert_eq!(one(&out, 8, "file", Field::C).class, Class::Match);
-        // FN keeps the creation time 00:54:23.4365966: 15616.317629 ms before window start - 100 ns.
-        let fnc = one(&out, 8, "file_fn", Field::C);
-        assert_eq!((fnc.class, fnc.delta_ms), (Class::Differs, Some(-15_617)));
+        // No FN expectation for rename; create M of a.txt is overwritten by the modify (seq 4).
+        assert!(!out.iter().any(|c| c.role == "file_fn"));
+        assert!(!out.iter().any(|c| c.seq == 2 && c.role == "file" && c.field == Field::M));
+        assert!(out.iter().any(|c| c.seq == 3 && c.role == "file" && c.field == Field::M));
         // docs M = 00:54:49.4808975 comes from the last op touching docs (delete, seq 12).
         assert_eq!(one(&out, 12, "parent", Field::M).class, Class::Match);
         // Earlier docs M expectations and the mkdir M are overwritten by later ops: not emitted.
