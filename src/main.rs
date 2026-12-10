@@ -1,3 +1,5 @@
+mod tsk;
+
 use clap::{Parser, Subcommand};
 use sha2::{Digest, Sha256};
 use std::{

@@ -9,4 +9,8 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+csv = "1"
+serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
