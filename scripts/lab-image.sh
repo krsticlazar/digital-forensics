@@ -20,7 +20,7 @@ lab_dir=$(realpath -e -- "$lab_dir") || { printf 'ERROR: cannot resolve LAB_DIR\
 
 image="$lab_dir/$fs.img"
 mount_dir="$lab_dir/$fs-mount"
-scenario="${BASH_SOURCE[0]%/*}/scenario.sh"
+scenario="$(dirname -- "${BASH_SOURCE[0]}")/scenario.sh"
 [[ -f $scenario ]] || { printf 'ERROR: scenario.sh is missing\n' >&2; exit 1; }
 [[ ! -e $image && ! -L $image && ! -e $mount_dir && ! -L $mount_dir && ! -e "$image.sha256" && ! -L "$image.sha256" ]] || {
   printf 'ERROR: lab image, mount directory, or hash already exists; refusing to overwrite\n' >&2
