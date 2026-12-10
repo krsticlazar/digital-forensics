@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 1.4: acquire a RAW image (and optional E01) from an unmounted block device.
+# Phase 1.4: acquire a RAW image (and optional E01) from an unmounted block device (disk, partition or loop).
 # The device is only ever read: it appears as dd if=, sha256sum, blockdev and ewfacquire input.
 # Usage: sudo scripts/acquire.sh <BLOCK_DEVICE> <OUT_IMAGE> [--e01]
 set -euo pipefail
@@ -27,18 +27,30 @@ case "$DEV" in /dev/*) ;; *) die "source must be under /dev: $DEV" ;; esac
 MP=$(lsblk -nr -o MOUNTPOINTS "$DEV" | tr -d '[:space:]') || die "cannot check source mountpoints: $DEV"
 [ -z "$MP" ] || die "$DEV or one of its partitions is mounted/in use"
 findmnt -rn -S "$DEV" >/dev/null && die "$DEV is mounted"
-# Only loop devices or whole removable/USB/SD disks, excluding system drives.
+# Only loop devices, whole removable/USB/SD disks, or partitions of such disks, excluding system drives.
 DEVICE_INFO=$(lsblk -dn -o TYPE,RM,TRAN "$DEV") || die "cannot identify source: $DEV"
 read -r DTYPE DRM DTRAN <<< "$DEVICE_INFO"
+DISK=$DEV
+if [ "$DTYPE" = "part" ]; then
+  # a partition inherits the checks of its parent disk, including every sibling partition's mounts
+  PK=$(lsblk -dnr -o PKNAME "$DEV") && [ -n "$PK" ] || die "cannot identify parent disk of $DEV"
+  DISK=/dev/$PK
+  [ -b "$DISK" ] || die "parent disk is not a block device: $DISK"
+  MP=$(lsblk -nr -o MOUNTPOINTS "$DISK" | tr -d '[:space:]') || die "cannot check parent mountpoints: $DISK"
+  [ -z "$MP" ] || die "$DISK or one of its partitions is mounted/in use"
+  DEVICE_INFO=$(lsblk -dn -o TYPE,RM,TRAN "$DISK") || die "cannot identify parent disk: $DISK"
+  read -r DTYPE DRM DTRAN <<< "$DEVICE_INFO"
+  [ "$DTYPE" != "part" ] || die "parent of a partition is a partition: $DISK"
+fi
 case "$DTYPE" in
   loop) ;;
   disk)
     if [ "$DRM" != "1" ] && [ "$DTRAN" != "usb" ]; then
-      [[ "$DEV" =~ ^/dev/mmcblk[0-9]+$ ]] &&
-        SD_TYPE=$(cat "/sys/block/${DEV##*/}/device/type" 2>/dev/null) &&
-        [ "$SD_TYPE" = "SD" ] || die "$DEV is not removable/USB/SD; refusing possible system disk"
+      [[ "$DISK" =~ ^/dev/mmcblk[0-9]+$ ]] &&
+        SD_TYPE=$(cat "/sys/block/${DISK##*/}/device/type" 2>/dev/null) &&
+        [ "$SD_TYPE" = "SD" ] || die "$DISK is not removable/USB/SD; refusing possible system disk"
     fi ;;
-  *) die "unsupported device type: $DTYPE (use the whole disk or a loop device)" ;;
+  *) die "unsupported device type: $DTYPE (use a disk, a partition of one, or a loop device)" ;;
 esac
 for m in / /boot /boot/efi /home; do
   [ -e "$m" ] || continue
@@ -48,6 +60,7 @@ for m in / /boot /boot/efi /home; do
   [ -b "$s" ] || die "cannot resolve block source for system mount $m: $s"
   SYSTEM_DEVICES=$(lsblk -nrp -s -o NAME "$s") || die "cannot identify ancestry for system mount $m"
   grep -Fxq -- "$DEV" <<< "$SYSTEM_DEVICES" && die "$DEV backs system mount $m"
+  grep -Fxq -- "$DISK" <<< "$SYSTEM_DEVICES" && die "$DISK (parent of $DEV) backs system mount $m"
 done
 echo "Source: $DEV"; lsblk -o NAME,SIZE,TYPE,RO,MODEL,TRAN "$DEV"
 read -r -p "Retype the device path to confirm [$DEV]: " ANS

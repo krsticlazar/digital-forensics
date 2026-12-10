@@ -134,3 +134,13 @@ Architecture table (docs/ARCHITECTURE.md): FAT32 B 1 s (10 ms on disk, hidden by
 | `$FN` B, M, A, C | NTFS | 100 ns | 100 ns in `istat` | same; not updated on rename | No (semantics: stale after rename, see section 5) |
 
 Every "Yes" row needs a report flag and a note in `report.md`; the precision table in the report must show the confirmed column, not the architecture column.
+
+## 9. E01 input on this Kali (TSK 4.15.0, libewf 20140816)
+
+On the Kali test machine (sleuthkit 4.15.0+dfsg-0kali1 linked against libewf2 20140816-2 and libbfio1 20170123-6; ewf-tools 20140816-2), `fls`, `fsstat` and `mmls` segfault (exit 139) on an `.E01` file, although `fls -i list` offers `ewf`. The crash reproduced on E01 images of both a real FAT32 and a real NTFS USB partition, so it is a library mismatch on this machine and not a property of the images. TSK on the raw image of the same media works, so `dftimeline timeline` cannot read the E01 directly here.
+
+Acquisition is unaffected: `acquire.sh --e01` (`ewfacquire`) and `ewfverify` work, and `ewfverify` reports SUCCESS on both E01 files.
+
+Workaround used: expose the E01 as raw and run the tool on that view. `ewfmount <file>.E01 <mountpoint>` (without `-X allow_other`, which asserts in `fuse_opt.c`) provides `<mountpoint>/ewf1`; `ewfexport -u -f raw -t <dir>/export <file>.E01` writes `<dir>/export.raw`. The timelines were run on the `ewfexport` output (the `ewf1` view was only listed, not used). For both media the raw export has the same sha256 as the dd image taken from the device, and `dftimeline timeline` on it produced a `timeline.csv` identical to the one from the dd image (`diff` shows no difference) with `hash.txt` MATCH.
+
+Practical rule: the tool's `timeline` command should be given the raw image or the raw view of an E01, not the `.E01` itself, on a machine with this library combination. A newer libewf has not been tried.
