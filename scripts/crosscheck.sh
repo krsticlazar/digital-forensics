@@ -20,8 +20,12 @@ image=$(realpath -e -- "$1") || { printf 'ERROR: cannot resolve IMAGE\n' >&2; ex
 
 out_file=${2:-}
 if [[ -n $out_file ]]; then
-  [[ ! -L $out_file ]] || { printf 'ERROR: OUT_FILE must not be a symlink\n' >&2; exit 1; }
-  exec >"$out_file"
+  [[ ! -L $out_file && ! -e $out_file ]] || { printf 'ERROR: OUT_FILE must not exist or be a symlink: %s\n' "$out_file" >&2; exit 1; }
+  out_dir=$(realpath -e -- "$(dirname -- "$out_file")") || { printf 'ERROR: OUT_FILE directory does not exist\n' >&2; exit 1; }
+  out_path="$out_dir/${out_file##*/}"
+  [[ $out_path != /dev && $out_path != /dev/* ]] || { printf 'ERROR: OUT_FILE must be outside /dev\n' >&2; exit 1; }
+  set -o noclobber
+  exec >"$out_path"
 fi
 
 sha_of() { sha256sum -- "$1" | cut -d' ' -f1; }
@@ -53,9 +57,10 @@ loop_owned=1
   exit 1
 }
 
-fstype=$(blkid -o value -s TYPE -- "$loop")
+fstype=$(blkid -o value -s TYPE -- "$loop" || true)
 mkdir -- "$mnt"
 case $fstype in
+  '') printf 'ERROR: no filesystem found; partitioned images are unsupported (use an unpartitioned filesystem image)\n' >&2; exit 1 ;;
   vfat) mount -t vfat -o ro,noatime,tz=UTC "$loop" "$mnt" ;;
   exfat) mount -t exfat -o ro,noatime,time_offset=0 "$loop" "$mnt" ;;
   ntfs)
