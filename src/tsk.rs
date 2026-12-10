@@ -1,6 +1,3 @@
-// Not called from main yet; the timeline subcommand wires it in a later step.
-#![allow(dead_code)]
-
 use anyhow::{bail, Context, Result};
 use std::{io::ErrorKind, path::Path, process::Command};
 
@@ -55,8 +52,9 @@ fn data_partitions(mmls: &str) -> Vec<u64> {
 
 fn offset_from_mmls(code: i32, stdout: &str, stderr: &str) -> Result<u64> {
     if code != 0 {
-        // An unpartitioned image is a filesystem at sector 0; any other failure is real.
-        if stderr.starts_with("Cannot determine") {
+        // An unpartitioned image is a filesystem at sector 0 (TSK 4.15 prints nothing, older
+        // versions "Cannot determine ..."); any other failure is real.
+        if stderr.trim().is_empty() || stderr.starts_with("Cannot determine") {
             return Ok(0);
         }
         bail!("`mmls` exited with status {code}: {}", stderr.trim());
@@ -137,6 +135,7 @@ Units are in 512-byte sectors
             offset_from_mmls(1, "", "Cannot determine file system type\n").unwrap(),
             0
         );
+        assert_eq!(offset_from_mmls(1, "", "").unwrap(), 0);
         assert!(offset_from_mmls(1, "", "Error stat(ing) image file").is_err());
     }
 

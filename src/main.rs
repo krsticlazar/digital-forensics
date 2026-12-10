@@ -47,7 +47,7 @@ enum Command {
     },
 }
 
-fn sha256(path: &Path) -> io::Result<String> {
+pub(crate) fn sha256(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0; 64 * 1024];
@@ -107,6 +107,17 @@ fn main() -> ExitCode {
             Err(error) => {
                 eprintln!("dftimeline: {error}");
                 ExitCode::from(2)
+            }
+        },
+        Command::Timeline { image, out, offset } => match timeline::run(&image, &out, offset) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => {
+                eprintln!("dftimeline: image hash changed during the run (see hash.txt)");
+                ExitCode::from(1)
+            }
+            Err(error) => {
+                eprintln!("dftimeline: {error:#}");
+                ExitCode::from(if error.is::<timeline::Usage>() { 2 } else { 3 })
             }
         },
         _ => {

@@ -1,6 +1,3 @@
-// Not called from main yet; the timeline subcommand wires it in a later step.
-#![allow(dead_code)]
-
 use crate::timeline::{Attr, Ts};
 use anyhow::{bail, Context, Result};
 

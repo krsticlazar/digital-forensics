@@ -1,6 +1,3 @@
-// Not called from main yet; wired in a later step.
-#![allow(dead_code)]
-
 use crate::timeline::{Attr, Field};
 use crate::tsk::FsType;
 use anyhow::{bail, Context, Result};

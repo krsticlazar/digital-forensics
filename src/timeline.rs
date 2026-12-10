@@ -1,14 +1,14 @@
-// Not called from main yet; the timeline subcommand wires it in a later step.
-#![allow(dead_code)]
-
-use crate::body::BodyEntry;
-use crate::istat::Istat;
-use crate::tsk::FsType;
+use crate::body::{parse_body, BodyEntry};
+use crate::istat::{parse_istat, Istat};
+use crate::tsk::{self, FsType};
 use anyhow::{bail, Context, Result};
 use chrono::DateTime;
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
+    fmt,
+    fs::{self, File, OpenOptions},
     io::{Read, Write},
+    path::Path,
 };
 
 /// A timestamp: whole seconds plus nanoseconds, no floats.
@@ -190,6 +190,8 @@ pub fn write_timeline_csv<W: Write>(events: &[Event], writer: W) -> Result<()> {
     Ok(())
 }
 
+// Used by the compare and diff subcommands, wired in later steps.
+#[allow(dead_code)]
 pub fn read_timeline_csv<R: Read>(reader: R) -> Result<Vec<Event>> {
     let mut r = csv::Reader::from_reader(reader);
     if r.headers()?.iter().ne(HEADER) {
@@ -240,11 +242,129 @@ fn parse_row(rec: &csv::StringRecord) -> Result<Event> {
     })
 }
 
+/// A bad command line or output location (exit code 2), as opposed to a tool failure (3).
+#[derive(Debug)]
+pub struct Usage(pub String);
+
+impl fmt::Display for Usage {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Usage {}
+
+/// Distinct inode numbers (first part of `inode-type-id`) that need an istat call.
+fn istat_inodes(body: &[BodyEntry]) -> Vec<String> {
+    let set: BTreeSet<&str> = body
+        .iter()
+        .filter(|b| !b.mode.starts_with("v/"))
+        .filter(|b| [b.atime, b.mtime, b.ctime, b.crtime].iter().any(Option::is_some))
+        .filter_map(|b| b.inode.split('-').next())
+        .collect();
+    set.into_iter().map(str::to_owned).collect()
+}
+
+fn hash_txt(before: &str, after: &str) -> String {
+    let result = if before == after { "MATCH" } else { "MISMATCH" };
+    format!("before={before}\nafter={after}\nresult={result}\n")
+}
+
+fn create_new(path: &Path) -> Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .with_context(|| format!("cannot create {}", path.display()))
+}
+
+/// Builds `timeline.csv`, `body.txt` and `hash.txt` in `out`; Ok(false) means the image hash changed.
+pub fn run(image: &Path, out: &Path, offset: Option<u64>) -> Result<bool> {
+    if !fs::metadata(image).is_ok_and(|m| m.is_file()) {
+        return Err(Usage(format!("{} is not a regular file", image.display())).into());
+    }
+    let files = ["timeline.csv", "body.txt", "hash.txt"].map(|n| out.join(n));
+    if let Some(f) = files.iter().find(|f| f.exists()) {
+        return Err(Usage(format!("{} already exists; refusing to overwrite", f.display())).into());
+    }
+    fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
+    let before = crate::sha256(image).with_context(|| format!("cannot hash {}", image.display()))?;
+
+    let img = image.to_string_lossy();
+    let offset = tsk::pick_offset(image, offset)?;
+    let fs_type = tsk::fs_type(image, offset)?;
+    let off = offset.to_string();
+    let body_text = tsk::run_tool("fls", &["-r", "-m", "/", "-o", &off, &img])?;
+    create_new(&files[1])?.write_all(body_text.as_bytes())?;
+    let body = parse_body(&body_text)?;
+
+    let mut istats = Vec::new();
+    for inode in istat_inodes(&body) {
+        let parsed = tsk::run_tool("istat", &["-o", &off, &img, &inode])
+            .and_then(|text| parse_istat(&text, fs_type));
+        match parsed {
+            Ok(i) => istats.push(i),
+            Err(e) => eprintln!("dftimeline: warning: istat {inode}: {e:#}"),
+        }
+    }
+    let events = build_events(fs_type, &body, &istats);
+    write_timeline_csv(&events, create_new(&files[0])?)?;
+
+    let after = crate::sha256(image).with_context(|| format!("cannot hash {}", image.display()))?;
+    create_new(&files[2])?.write_all(hash_txt(&before, &after).as_bytes())?;
+    Ok(before == after)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::body::parse_body;
-    use crate::istat::{parse_istat, IstatEntry, IstatTime};
+    use crate::istat::{IstatEntry, IstatTime};
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("dftimeline-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn istat_inodes_skip_virtual_zero_and_duplicates() {
+        let root = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
+        let ntfs = parse_body(&fs::read_to_string(format!("{root}/ntfs/body.txt")).unwrap()).unwrap();
+        let inodes = istat_inodes(&ntfs);
+        assert!(inodes.contains(&"4".to_owned()));
+        assert_eq!(inodes.len(), inodes.iter().collect::<BTreeSet<_>>().len());
+        assert!(inodes.iter().all(|i| !i.contains('-')));
+        let fat = parse_body(&fs::read_to_string(format!("{root}/fat32/body.txt")).unwrap()).unwrap();
+        let skipped: Vec<_> = fat.iter().filter(|b| b.mode.starts_with("v/")).collect();
+        let kept = istat_inodes(&fat);
+        assert!(skipped.iter().all(|b| !kept.contains(&b.inode)));
+    }
+
+    #[test]
+    fn hash_txt_matches_fixture_format() {
+        let root = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
+        let want = fs::read_to_string(format!("{root}/ntfs/hash.txt")).unwrap();
+        let hex = want.lines().next().unwrap().strip_prefix("before=").unwrap();
+        assert_eq!(hash_txt(hex, hex), want);
+        assert!(hash_txt("a", "b").ends_with("result=MISMATCH\n"));
+    }
+
+    #[test]
+    fn run_refuses_non_file_and_existing_output() {
+        let dir = temp_dir("refuse");
+        let e = run(&dir, &dir.join("out"), None).unwrap_err();
+        assert!(e.downcast_ref::<Usage>().is_some());
+        let image = dir.join("img");
+        fs::write(&image, b"x").unwrap();
+        let out = dir.join("out");
+        fs::create_dir(&out).unwrap();
+        fs::write(out.join("hash.txt"), b"keep").unwrap();
+        let e = run(&image, &out, None).unwrap_err();
+        assert!(e.downcast_ref::<Usage>().is_some());
+        assert_eq!(fs::read(out.join("hash.txt")).unwrap(), b"keep");
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     fn load(dir: &str, fs: FsType) -> Vec<Event> {
         let root = format!("{}/tests/fixtures/{dir}", env!("CARGO_MANIFEST_DIR"));
