@@ -4,7 +4,7 @@
 use anyhow::{bail, Context, Result};
 use std::{io::ErrorKind, path::Path, process::Command};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FsType {
     Fat32,
     Exfat,

@@ -1,19 +1,8 @@
 // Not called from main yet; the timeline subcommand wires it in a later step.
 #![allow(dead_code)]
 
+use crate::timeline::{Attr, Ts};
 use anyhow::{bail, Context, Result};
-
-/// A timestamp: whole seconds plus nanoseconds, parsed without floats.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Ts {
-    pub secs: i64,
-    pub nanos: u32,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Attr {
-    Fn,
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct BodyEntry {

@@ -1,23 +1,10 @@
 // Not called from main yet; wired in a later step.
 #![allow(dead_code)]
 
+use crate::timeline::{Attr, Field};
 use crate::tsk::FsType;
 use anyhow::{bail, Context, Result};
 use chrono::NaiveDate;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Attr {
-    Si,
-    Fn,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Field {
-    B,
-    M,
-    A,
-    C,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IstatTime {

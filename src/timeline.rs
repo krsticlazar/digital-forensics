@@ -1,0 +1,385 @@
+// Not called from main yet; the timeline subcommand wires it in a later step.
+#![allow(dead_code)]
+
+use crate::body::BodyEntry;
+use crate::istat::Istat;
+use crate::tsk::FsType;
+use anyhow::{bail, Context, Result};
+use chrono::DateTime;
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+};
+
+/// A timestamp: whole seconds plus nanoseconds, no floats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Ts {
+    pub secs: i64,
+    pub nanos: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Attr {
+    Si,
+    Fn,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Field {
+    B,
+    M,
+    A,
+    C,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event {
+    pub fs: String,
+    pub inode: String,
+    pub path: String,
+    pub deleted: bool,
+    pub attr: Option<Attr>,
+    pub field: Field,
+    pub ts: Ts,
+    pub resolution_ns: u64,
+    /// From the istat zone label; body times carry no label, so they stay None.
+    pub utc_offset_min: Option<i32>,
+    /// `body` or `istat`.
+    pub source: String,
+    pub flag: Option<String>,
+}
+
+const FLAG_MISMATCH: &str = "body_istat_mismatch";
+const SEC: u64 = 1_000_000_000;
+const MS: u64 = 1_000_000;
+
+/// The one precision table: resolution in ns for fields [B, M, A, C]; 0 = field does not exist.
+/// FAT32 B stays 2 s until step 2.7 proves TSK reports centiseconds (owner decision 1).
+const RESOLUTION_NS: [(FsType, [u64; 4]); 3] = [
+    (FsType::Fat32, [2 * SEC, 2 * SEC, 86_400 * SEC, 0]),
+    (FsType::Exfat, [10 * MS, 10 * MS, 2 * SEC, 0]),
+    (FsType::Ntfs, [100, 100, 100, 100]),
+];
+
+fn resolution_ns(fs: FsType, field: Field) -> u64 {
+    let (_, row) = RESOLUTION_NS.iter().find(|(f, _)| *f == fs).expect("every fs has a row");
+    row[field as usize]
+}
+
+fn fs_name(fs: FsType) -> &'static str {
+    match fs {
+        FsType::Fat32 => "fat32",
+        FsType::Exfat => "exfat",
+        FsType::Ntfs => "ntfs",
+    }
+}
+
+/// Merges body entries with per-inode istat output into events sorted by (time, path, field).
+///
+/// - Zero/empty times produce no event, so metadata files with all-zero times vanish.
+/// - FAT/exFAT virtual entries (`$MBR`, `$FAT1`, ..., mode `v/`) are skipped.
+/// - exFAT `(deleted-realloc)` names are kept verbatim, deleted=false, no flag: the inode was
+///   reallocated, so the row is not a deleted file. Such rows carry zero times in practice.
+/// - NTFS alternate-stream rows (`/f:stream`, attr SI) only repeat the file's SI times and are skipped.
+/// - istat is matched by MFT/entry number (leading part of the body inode); NTFS `$FILE_NAME`
+///   values also need the same name. istat-only rows (e.g. DOS names with no body row) are dropped.
+/// - Same whole second: the istat value (with sub-second digits) replaces the body value. Different
+///   seconds: both are kept and flagged `body_istat_mismatch`. A value only istat has is added.
+pub fn build_events(fs: FsType, body: &[BodyEntry], istats: &[Istat]) -> Vec<Event> {
+    let by_inode: HashMap<&str, &Istat> = istats.iter().map(|i| (i.inode.as_str(), i)).collect();
+    let ntfs = fs == FsType::Ntfs;
+    let mut events = Vec::new();
+    for b in body {
+        let base = b.name.rsplit('/').next().unwrap_or("");
+        if b.mode.starts_with("v/") || (ntfs && b.attr.is_none() && base.contains(':')) {
+            continue;
+        }
+        let attr = ntfs.then(|| b.attr.unwrap_or(Attr::Si));
+        let istat = by_inode.get(b.inode.split('-').next().unwrap_or(""));
+        // TSK body order is atime|mtime|ctime|crtime; FAT has no ctime.
+        let times = [
+            (Field::B, b.crtime),
+            (Field::M, b.mtime),
+            (Field::A, b.atime),
+            (Field::C, if ntfs { b.ctime } else { None }),
+        ];
+        for (field, bt) in times {
+            let it = istat.and_then(|i| {
+                i.entries.iter().find(|e| {
+                    e.attr == attr
+                        && e.field == field
+                        && (attr != Some(Attr::Fn) || e.name.as_deref() == Some(base))
+                })
+            });
+            let mut push = |ts: Ts, source: &str, offset: Option<i32>, flag: Option<&str>| {
+                events.push(Event {
+                    fs: fs_name(fs).to_owned(),
+                    inode: b.inode.clone(),
+                    path: b.name.clone(),
+                    deleted: b.deleted,
+                    attr,
+                    field,
+                    ts,
+                    resolution_ns: resolution_ns(fs, field),
+                    utc_offset_min: offset,
+                    source: source.to_owned(),
+                    flag: flag.map(str::to_owned),
+                });
+            };
+            match (bt, it) {
+                (Some(bt), Some(it)) => {
+                    let its = Ts { secs: it.time.secs, nanos: it.time.nanos };
+                    if bt.secs == its.secs {
+                        push(its, "istat", it.time.utc_offset_min, None);
+                    } else {
+                        push(bt, "body", None, Some(FLAG_MISMATCH));
+                        push(its, "istat", it.time.utc_offset_min, Some(FLAG_MISMATCH));
+                    }
+                }
+                (Some(bt), None) => push(bt, "body", None, None),
+                (None, Some(it)) => {
+                    push(Ts { secs: it.time.secs, nanos: it.time.nanos }, "istat", it.time.utc_offset_min, None)
+                }
+                (None, None) => {}
+            }
+        }
+    }
+    events.sort_by(|a, b| {
+        (a.ts, &a.path, a.field, a.attr, &a.source).cmp(&(b.ts, &b.path, b.field, b.attr, &b.source))
+    });
+    events
+}
+
+const HEADER: [&str; 11] = [
+    "fs", "inode", "path", "deleted", "attr", "field", "time_utc", "resolution_ns", "utc_offset_min", "source", "flag",
+];
+
+fn format_ts(ts: Ts) -> Result<String> {
+    let dt = DateTime::from_timestamp(ts.secs, ts.nanos).with_context(|| format!("time out of range: {}", ts.secs))?;
+    Ok(dt.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string())
+}
+
+pub fn write_timeline_csv<W: Write>(events: &[Event], writer: W) -> Result<()> {
+    let mut w = csv::Writer::from_writer(writer);
+    w.write_record(HEADER)?;
+    for e in events {
+        w.write_record([
+            e.fs.as_str(),
+            &e.inode,
+            &e.path,
+            if e.deleted { "true" } else { "false" },
+            match e.attr {
+                Some(Attr::Si) => "SI",
+                Some(Attr::Fn) => "FN",
+                None => "",
+            },
+            match e.field {
+                Field::B => "B",
+                Field::M => "M",
+                Field::A => "A",
+                Field::C => "C",
+            },
+            &format_ts(e.ts)?,
+            &e.resolution_ns.to_string(),
+            &e.utc_offset_min.map(|m| m.to_string()).unwrap_or_default(),
+            &e.source,
+            e.flag.as_deref().unwrap_or(""),
+        ])?;
+    }
+    w.flush()?;
+    Ok(())
+}
+
+pub fn read_timeline_csv<R: Read>(reader: R) -> Result<Vec<Event>> {
+    let mut r = csv::Reader::from_reader(reader);
+    if r.headers()?.iter().ne(HEADER) {
+        bail!("unexpected timeline CSV header");
+    }
+    let mut events = Vec::new();
+    for (index, rec) in r.records().enumerate() {
+        let rec = rec?;
+        let event = parse_row(&rec).with_context(|| format!("timeline row {}", index + 1))?;
+        events.push(event);
+    }
+    Ok(events)
+}
+
+fn parse_row(rec: &csv::StringRecord) -> Result<Event> {
+    let f = |i: usize| rec.get(i).unwrap_or("");
+    let dt = DateTime::parse_from_rfc3339(f(6)).with_context(|| format!("bad time `{}`", f(6)))?;
+    Ok(Event {
+        fs: f(0).to_owned(),
+        inode: f(1).to_owned(),
+        path: f(2).to_owned(),
+        deleted: match f(3) {
+            "true" => true,
+            "false" => false,
+            v => bail!("bad deleted `{v}`"),
+        },
+        attr: match f(4) {
+            "" => None,
+            "SI" => Some(Attr::Si),
+            "FN" => Some(Attr::Fn),
+            v => bail!("bad attr `{v}`"),
+        },
+        field: match f(5) {
+            "B" => Field::B,
+            "M" => Field::M,
+            "A" => Field::A,
+            "C" => Field::C,
+            v => bail!("bad field `{v}`"),
+        },
+        ts: Ts { secs: dt.timestamp(), nanos: dt.timestamp_subsec_nanos() },
+        resolution_ns: f(7).parse().with_context(|| format!("bad resolution `{}`", f(7)))?,
+        utc_offset_min: match f(8) {
+            "" => None,
+            v => Some(v.parse().with_context(|| format!("bad offset `{v}`"))?),
+        },
+        source: f(9).to_owned(),
+        flag: Some(f(10)).filter(|v| !v.is_empty()).map(str::to_owned),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::parse_body;
+    use crate::istat::{parse_istat, IstatEntry, IstatTime};
+
+    fn load(dir: &str, fs: FsType) -> Vec<Event> {
+        let root = format!("{}/tests/fixtures/{dir}", env!("CARGO_MANIFEST_DIR"));
+        let body = parse_body(&std::fs::read_to_string(format!("{root}/body.txt")).unwrap()).unwrap();
+        let mut istats = Vec::new();
+        for f in std::fs::read_dir(&root).unwrap() {
+            let p = f.unwrap().path();
+            if p.file_name().unwrap().to_str().unwrap().starts_with("istat-") {
+                istats.push(parse_istat(&std::fs::read_to_string(p).unwrap(), fs).unwrap());
+            }
+        }
+        build_events(fs, &body, &istats)
+    }
+
+    fn pick<'a>(ev: &'a [Event], path: &str, attr: Option<Attr>, field: Field) -> Vec<&'a Event> {
+        ev.iter().filter(|e| e.path == path && e.attr == attr && e.field == field).collect()
+    }
+
+    #[test]
+    fn fat32_c_txt() {
+        let ev = load("fat32", FsType::Fat32);
+        let m = pick(&ev, "/c.txt", None, Field::M);
+        assert_eq!(m.len(), 1);
+        assert_eq!((m[0].ts, m[0].resolution_ns, m[0].source.as_str()), (Ts { secs: 1796858614, nanos: 0 }, 2_000_000_000, "istat"));
+        assert_eq!((m[0].flag.as_deref(), m[0].utc_offset_min, m[0].fs.as_str()), (None, Some(0), "fat32"));
+        assert_eq!(pick(&ev, "/c.txt", None, Field::A)[0].resolution_ns, 86_400_000_000_000);
+        assert_eq!(pick(&ev, "/c.txt", None, Field::B)[0].resolution_ns, 2_000_000_000);
+        assert!(pick(&ev, "/c.txt", None, Field::C).is_empty());
+    }
+
+    #[test]
+    fn fat32_deleted_and_virtual() {
+        let ev = load("fat32", FsType::Fat32);
+        for p in ["/b.bin", "/docs/b_keep.bin"] {
+            let rows: Vec<_> = ev.iter().filter(|e| e.path == p).collect();
+            assert_eq!(rows.len(), 3);
+            assert!(rows.iter().all(|e| e.deleted));
+        }
+        assert!(!pick(&ev, "/c.txt", None, Field::M)[0].deleted);
+        assert!(ev.iter().all(|e| !e.path.starts_with("/$")));
+        assert!(ev.iter().all(|e| e.flag.is_none()));
+    }
+
+    #[test]
+    fn exfat_resolutions_and_empty_metadata() {
+        let ev = load("exfat", FsType::Exfat);
+        let get = |f| pick(&ev, "/c.txt", None, f)[0];
+        assert_eq!((get(Field::M).ts.secs, get(Field::M).resolution_ns), (1796869616, 10_000_000));
+        assert_eq!((get(Field::B).ts.secs, get(Field::B).resolution_ns), (1796869615, 10_000_000));
+        assert_eq!((get(Field::A).ts.secs, get(Field::A).resolution_ns), (1796869614, 2_000_000_000));
+        // Zero-time metadata files, virtual entries and the deleted-realloc row give no events.
+        assert!(ev.iter().all(|e| !e.path.starts_with("/$") && !e.path.starts_with("/DFLAB")));
+        assert!(ev.iter().filter(|e| e.path == "/docs/b_keep.bin").all(|e| e.deleted));
+        assert!(!ev.is_empty());
+    }
+
+    #[test]
+    fn ntfs_docs_si_subsecond_and_fn() {
+        let ev = load("ntfs", FsType::Ntfs);
+        let b = pick(&ev, "/docs", Some(Attr::Si), Field::B);
+        assert_eq!(b.len(), 1);
+        assert_eq!((b[0].ts, b[0].resolution_ns, b[0].source.as_str()), (Ts { secs: 1796864056, nanos: 612_837_200 }, 100, "istat"));
+        assert_eq!(b[0].inode, "64-144-2");
+        assert_eq!(pick(&ev, "/docs", Some(Attr::Fn), Field::B)[0].ts.secs, 1796864056);
+        assert_eq!(pick(&ev, "/docs", Some(Attr::Si), Field::C)[0].ts.nanos, 480_897_500);
+        assert!(ev.iter().all(|e| e.attr.is_some() && e.flag.is_none()));
+    }
+
+    #[test]
+    fn ntfs_deleted_and_streams() {
+        let ev = load("ntfs", FsType::Ntfs);
+        for attr in [Attr::Si, Attr::Fn] {
+            let m = pick(&ev, "/docs/b_keep.bin", Some(attr), Field::M);
+            assert_eq!(m.len(), 1);
+            assert!(m[0].deleted);
+        }
+        assert_eq!(pick(&ev, "/docs/b_keep.bin", Some(Attr::Si), Field::M)[0].ts.nanos, 436_596_600);
+        assert_eq!(pick(&ev, "/docs/b_keep.bin", Some(Attr::Fn), Field::M)[0].ts.nanos, 922_838_100);
+        // `/$BadClus:$Bad` repeats the $BadClus SI times and is skipped.
+        assert!(ev.iter().all(|e| !e.path.contains(':')));
+    }
+
+    fn synthetic(body_m: &str, istat_secs: i64) -> Vec<Event> {
+        let body = parse_body(&format!("0|/f.txt|7|r/rr|0|0|1|0|{body_m}|0|0")).unwrap();
+        let istat = Istat {
+            inode: "7".into(),
+            allocated: true,
+            name: None,
+            entries: vec![IstatEntry {
+                attr: None,
+                field: Field::M,
+                time: IstatTime { secs: istat_secs, nanos: 5, digits: 9, utc_offset_min: Some(0) },
+                name: None,
+            }],
+        };
+        build_events(FsType::Exfat, &body, &[istat])
+    }
+
+    #[test]
+    fn istat_replaces_agreeing_body_and_flags_mismatch() {
+        let agree = synthetic("100", 100);
+        assert_eq!(agree.len(), 1);
+        assert_eq!((agree[0].ts, agree[0].source.as_str(), agree[0].flag.as_deref()), (Ts { secs: 100, nanos: 5 }, "istat", None));
+
+        let both = synthetic("100", 200);
+        assert_eq!(both.len(), 2);
+        assert!(both.iter().all(|e| e.flag.as_deref() == Some("body_istat_mismatch")));
+        assert_eq!((both[0].source.as_str(), both[0].ts.secs), ("body", 100));
+        assert_eq!((both[1].source.as_str(), both[1].ts.secs), ("istat", 200));
+
+        let only_istat = synthetic("0", 300);
+        assert_eq!((only_istat.len(), only_istat[0].source.as_str(), only_istat[0].flag.as_deref()), (1, "istat", None));
+    }
+
+    #[test]
+    fn csv_round_trip_and_format() {
+        for (dir, fs) in [("fat32", FsType::Fat32), ("exfat", FsType::Exfat), ("ntfs", FsType::Ntfs)] {
+            let ev = load(dir, fs);
+            assert!(ev.windows(2).all(|w| w[0].ts <= w[1].ts));
+            let mut buf = Vec::new();
+            write_timeline_csv(&ev, &mut buf).unwrap();
+            assert_eq!(read_timeline_csv(&buf[..]).unwrap(), ev);
+        }
+        let ev = synthetic("0", 300);
+        let mut buf = Vec::new();
+        write_timeline_csv(&ev, &mut buf).unwrap();
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            "fs,inode,path,deleted,attr,field,time_utc,resolution_ns,utc_offset_min,source,flag\n\
+             exfat,7,/f.txt,false,,M,1970-01-01T00:05:00.000000005Z,10000000,0,istat,\n"
+        );
+    }
+
+    #[test]
+    fn rejects_bad_csv() {
+        assert!(read_timeline_csv("a,b\n".as_bytes()).is_err());
+    }
+}
