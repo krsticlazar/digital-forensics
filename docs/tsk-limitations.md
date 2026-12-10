@@ -57,7 +57,7 @@ Consequences:
 - exFAT access time has no 10 ms field and 2 s resolution, and TSK adds no increment to it, so the shown access time can precede the create time (`c.txt`: Accessed `:54`, Created `:55`). This is not a tool error.
 - FAT/exFAT times are local time by definition. TSK interprets the wall-clock value in the process time zone: the same exFAT image gives `fls -m` mtime `1796869616` under `TZ=UTC` and `1796866016` under `TZ=Europe/Belgrade` (3600 s apart, `tests/fixtures/evidence/exfat-tz-compare.txt`), and `istat` prints the same wall clock with the label `(CET)` (lab note, not reproducible from the repo). NTFS is true UTC and converts correctly. The on-disk offset (`0x80`, UTC+0) is ignored. `TZ=UTC` is correct for the lab images only because the disk offset is 0; an image written with a non-zero offset would be shifted wrongly and TSK gives no warning.
 
-Decision needed (PLAN 2.7 Supervisor trigger 1 applies: TSK does not expose the exFAT 10 ms values or the UTC offset). Nothing has been implemented. Options:
+Decision (owner, 2026-12-10): option B, report the gap. No raw reader is implemented. Options considered:
 
 | Option | Pros | Cons |
 | --- | --- | --- |
@@ -66,9 +66,7 @@ Decision needed (PLAN 2.7 Supervisor trigger 1 applies: TSK does not expose the 
 | C. Bind libtsk (read `crtime_nano`/`mtime_nano` through the library) | Uses TSK's own interpretation | Adds a C library dependency and unsafe FFI; the UTC offset is still unavailable; larger change than A |
 | D. Read values from a mounted Linux view | Shows `.89` style values with `stat` | Needs root and a mount; forensically weaker; kernel exFAT behaviour differs from TSK; not usable offline |
 
-Tool compensation / report flag until decided: label every exFAT B/M row `resolution_ns` as 1 s (the value TSK really gives) or explicitly flag `10 ms not exposed by TSK`, never `10000000` with a `.000000000` fraction; print the offset column as unknown, not `0`.
-
-Known inconsistency, pending the owner's exFAT decision: `src/timeline.rs` currently emits exFAT B/M with `resolution_ns` 10 ms (`10000000`) while TSK gives `.000000000` fractions. The recommendation above is not yet implemented; the options are not changed here.
+Tool compensation / report flag: every exFAT B/M row has `resolution_ns` 1 s (A stays 2 s), and `utc_offset_min` is empty (unknown) for every exFAT event, even though `istat` prints `(UTC)`: that label is the TSK process zone, not the on-disk offset. The report states that the 10 ms values and the UTC offset exist on disk but TSK 4.15 does not expose them.
 
 ## 4. FAT deleted names
 
@@ -119,7 +117,7 @@ Tool compensation / report flag: the crosscheck compares live files only, create
 
 ## 8. Confirmed precision versus the architecture table
 
-Architecture table (docs/ARCHITECTURE.md): FAT32 B 1 s (10 ms on disk, hidden by TSK), M 2 s, A 1 day; exFAT B/M 10 ms, A 2 s; NTFS 100 ns for all four. "Confirmed" is what TSK 4.15 shows (`istat`, body). "On disk" is what the raw bytes or the Linux driver show.
+Architecture table (docs/ARCHITECTURE.md): FAT32 B 1 s (10 ms on disk, hidden by TSK), M 2 s, A 1 day; exFAT B/M 1 s (10 ms and UTC offset on disk, hidden by TSK), A 2 s; NTFS 100 ns for all four. "Confirmed" is what TSK 4.15 shows (`istat`, body). "On disk" is what the raw bytes or the Linux driver show.
 
 | Field | Filesystem | Architecture | Confirmed (TSK output) | On disk / other source | Differs? |
 | --- | --- | --- | --- | --- | --- |
@@ -127,10 +125,10 @@ Architecture table (docs/ARCHITECTURE.md): FAT32 B 1 s (10 ms on disk, hidden by
 | M (write) | FAT32 | 2 s | 2 s (even second, floor) | 2 s | No |
 | A (access) | FAT32 | 1 day | 1 day (`00:00:00`) | 1 day | No |
 | C (change) | FAT32 | n/a | n/a (body ctime 0) | n/a | No |
-| B (create) | exFAT | 10 ms | 1 s (floor) | 10 ms in the 10 ms byte | Yes: 10 ms not exposed by TSK |
-| M (modify) | exFAT | 10 ms | 1 s (floor) | 10 ms in the 10 ms byte | Yes: 10 ms not exposed by TSK |
+| B (create) | exFAT | 1 s | 1 s (floor) | 10 ms in the 10 ms byte | Yes: 10 ms not exposed by TSK |
+| M (modify) | exFAT | 1 s | 1 s (floor) | 10 ms in the 10 ms byte | Yes: 10 ms not exposed by TSK |
 | A (access) | exFAT | 2 s | 2 s (even second, no increment added, can precede B) | 2 s, no 10 ms field | No (note the ordering effect) |
-| UTC offset | exFAT | exposed (PLAN) | not shown, zone taken from TSK host time zone | `0x80` per field (valid, UTC+0) | Yes: not exposed, see Decision needed |
+| UTC offset | exFAT | unknown (empty column) | not shown, zone taken from TSK host time zone | `0x80` per field (valid, UTC+0) | Yes: not exposed, option B (section 3) |
 | C (change) | exFAT | n/a | n/a | n/a | No |
 | B, M, A, C (`$SI`) | NTFS | 100 ns | 100 ns in `istat`, 1 s in body | 100 ns (ntfs-3g `%y`/`%x` agree) | No for `istat`; the body-only value is 1 s |
 | `$FN` B, M, A, C | NTFS | 100 ns | 100 ns in `istat` | same; not updated on rename | No (semantics: stale after rename, see section 5) |

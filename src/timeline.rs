@@ -51,15 +51,14 @@ pub struct Event {
 
 const FLAG_MISMATCH: &str = "body_istat_mismatch";
 const SEC: u64 = 1_000_000_000;
-const MS: u64 = 1_000_000;
 
 /// The one precision table: resolution in ns for fields [B, M, A, C]; 0 = field does not exist.
 /// FAT32 B is 1 s: TSK adds the whole-second part of ctimeten (fat32 istat-8 Created 23:23:13 vs
 /// written 23:23:12) but does not expose centiseconds. M stays 2 s, A 1 day.
-/// exFAT B/M carry 10 ms resolution but TSK reports .000 (owner decision pending, unchanged).
+/// exFAT B/M are 1 s: the disk has 10 ms and a UTC offset, but TSK 4.15 exposes neither.
 const RESOLUTION_NS: [(FsType, [u64; 4]); 3] = [
     (FsType::Fat32, [SEC, 2 * SEC, 86_400 * SEC, 0]),
-    (FsType::Exfat, [10 * MS, 10 * MS, 2 * SEC, 0]),
+    (FsType::Exfat, [SEC, SEC, 2 * SEC, 0]),
     (FsType::Ntfs, [100, 100, 100, 100]),
 ];
 
@@ -123,7 +122,8 @@ pub fn build_events(fs: FsType, body: &[BodyEntry], istats: &[Istat]) -> Vec<Eve
                     field,
                     ts,
                     resolution_ns: resolution_ns(fs, field),
-                    utc_offset_min: offset,
+                    // exFAT: TSK ignores the on-disk offset, so the "(UTC)" label is not evidence.
+                    utc_offset_min: if fs == FsType::Exfat { None } else { offset },
                     source: source.to_owned(),
                     flag: flag.map(str::to_owned),
                 });
@@ -483,8 +483,9 @@ mod tests {
     fn exfat_resolutions_and_empty_metadata() {
         let ev = load("exfat", FsType::Exfat);
         let get = |f| pick(&ev, "/c.txt", None, f)[0];
-        assert_eq!((get(Field::M).ts.secs, get(Field::M).resolution_ns), (1796869616, 10_000_000));
-        assert_eq!((get(Field::B).ts.secs, get(Field::B).resolution_ns), (1796869615, 10_000_000));
+        assert_eq!((get(Field::M).ts.secs, get(Field::M).resolution_ns), (1796869616, SEC));
+        assert_eq!((get(Field::B).ts.secs, get(Field::B).resolution_ns), (1796869615, SEC));
+        assert!(ev.iter().all(|e| e.utc_offset_min.is_none()));
         assert_eq!((get(Field::A).ts.secs, get(Field::A).resolution_ns), (1796869614, 2_000_000_000));
         // Zero-time metadata files, virtual entries and the deleted-realloc row give no events.
         assert!(ev.iter().all(|e| !e.path.starts_with("/$") && !e.path.starts_with("/DFLAB")));
@@ -565,7 +566,7 @@ mod tests {
         assert_eq!(
             String::from_utf8(buf).unwrap(),
             "fs,inode,path,deleted,attr,field,time_utc,resolution_ns,utc_offset_min,source,flag\n\
-             exfat,7,/f.txt,false,,M,1970-01-01T00:05:00.000000005Z,10000000,0,istat,\n"
+             exfat,7,/f.txt,false,,M,1970-01-01T00:05:00.000000005Z,1000000000,,istat,\n"
         );
     }
 
