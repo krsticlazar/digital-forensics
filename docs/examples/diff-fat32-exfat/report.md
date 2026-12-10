@@ -45,6 +45,8 @@ not provided
 
 FAT and exFAT hold finer values on disk (FAT create and exFAT B/M carry 10 ms, exFAT stores a UTC offset), but TSK 4.15 does not expose them.
 
+FAT and exFAT times are printed with Z but assume TZ=UTC: the real UTC offset is unknown.
+
 ## Limitations
 
-See [TSK limitations and compensation](docs/tsk-limitations.md).
+See docs/tsk-limitations.md in the repository.

@@ -16,6 +16,8 @@ result=MATCH
 |---|---:|---:|---:|
 | exfat | 1 | 10 | 4 |
 
+Delete rows only check that a deleted entry exists (presence, not time).
+
 ## Detail
 
 | seq | op | path | field | class | delta_ms | recovered | time |
@@ -30,10 +32,10 @@ result=MATCH
 | 6 | copy/file | docs/a_copy.txt | M | coarse |  |  | 2026-12-10T02:26:43.000000000Z |
 | 7 | copy_preserve/file | docs/b_keep.bin | B | coarse |  |  | 2026-12-10T02:26:46.000000000Z |
 | 7 | copy_preserve/preserved | docs/b_keep.bin | M | coarse |  |  | 2026-12-10T02:26:33.000000000Z |
-| 9 | delete/entry | a.txt | M | missing |  | false |  |
+| 9 | delete/entry_presence | a.txt | M | missing |  | false |  |
 | 10 | create/file | c.txt | B | coarse |  |  | 2026-12-10T02:26:55.000000000Z |
 | 11 | modify/file | c.txt | M | coarse |  |  | 2026-12-10T02:26:56.000000000Z |
-| 12 | delete/entry | docs/b_keep.bin | M | match |  | true | 2026-12-10T02:26:33.000000000Z |
+| 12 | delete/entry_presence | docs/b_keep.bin | M | match |  | true | 2026-12-10T02:26:33.000000000Z |
 | 12 | delete/parent | docs | M | coarse |  |  | 2026-12-10T02:26:59.000000000Z |
 
 ## Resolution table
@@ -46,6 +48,8 @@ result=MATCH
 
 FAT and exFAT hold finer values on disk (FAT create and exFAT B/M carry 10 ms, exFAT stores a UTC offset), but TSK 4.15 does not expose them.
 
+FAT and exFAT times are printed with Z but assume TZ=UTC: the real UTC offset is unknown.
+
 ## Limitations
 
-See [TSK limitations and compensation](docs/tsk-limitations.md).
+See docs/tsk-limitations.md in the repository.

@@ -16,6 +16,8 @@ result=MATCH
 |---|---:|
 | ntfs | 18 |
 
+Delete rows only check that a deleted entry exists (presence, not time).
+
 ## Detail
 
 | seq | op | path | field | class | delta_ms | recovered | time |
@@ -32,11 +34,11 @@ result=MATCH
 | 7 | copy_preserve/file | docs/b_keep.bin | B | match |  |  | 2026-12-10T00:54:35.922838100Z |
 | 7 | copy_preserve/preserved | docs/b_keep.bin | M | match |  |  | 2026-12-10T00:54:23.436596600Z |
 | 8 | rename/file | b_renamed.bin | C | match |  |  | 2026-12-10T00:54:39.056437000Z |
-| 9 | delete/entry | a.txt | M | match |  | true | 2026-12-10T00:54:26.537932100Z |
+| 9 | delete/entry_presence | a.txt | M | match |  | true | 2026-12-10T00:54:26.537932100Z |
 | 10 | create/file | c.txt | B | match |  |  | 2026-12-10T00:54:45.285957500Z |
 | 11 | modify/file | c.txt | M | match |  |  | 2026-12-10T00:54:46.376564900Z |
 | 11 | modify/file | c.txt | C | match |  |  | 2026-12-10T00:54:46.376564900Z |
-| 12 | delete/entry | docs/b_keep.bin | M | match |  | true | 2026-12-10T00:54:23.436596600Z |
+| 12 | delete/entry_presence | docs/b_keep.bin | M | match |  | true | 2026-12-10T00:54:23.436596600Z |
 | 12 | delete/parent | docs | M | match |  |  | 2026-12-10T00:54:49.480897500Z |
 
 ## Resolution table
@@ -49,6 +51,8 @@ result=MATCH
 
 FAT and exFAT hold finer values on disk (FAT create and exFAT B/M carry 10 ms, exFAT stores a UTC offset), but TSK 4.15 does not expose them.
 
+FAT and exFAT times are printed with Z but assume TZ=UTC: the real UTC offset is unknown.
+
 ## Limitations
 
-See [TSK limitations and compensation](docs/tsk-limitations.md).
+See docs/tsk-limitations.md in the repository.

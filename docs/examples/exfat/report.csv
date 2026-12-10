@@ -9,8 +9,8 @@ exfat,compare,6,copy/file,docs/a_copy.txt,B,coarse,,,1000000000,2026-12-10T02:26
 exfat,compare,6,copy/file,docs/a_copy.txt,M,coarse,,,1000000000,2026-12-10T02:26:43.000000000Z
 exfat,compare,7,copy_preserve/file,docs/b_keep.bin,B,coarse,,,1000000000,2026-12-10T02:26:46.000000000Z
 exfat,compare,7,copy_preserve/preserved,docs/b_keep.bin,M,coarse,,,1000000000,2026-12-10T02:26:33.000000000Z
-exfat,compare,9,delete/entry,a.txt,M,missing,,false,1000000000,
+exfat,compare,9,delete/entry_presence,a.txt,M,missing,,false,1000000000,
 exfat,compare,10,create/file,c.txt,B,coarse,,,1000000000,2026-12-10T02:26:55.000000000Z
 exfat,compare,11,modify/file,c.txt,M,coarse,,,1000000000,2026-12-10T02:26:56.000000000Z
-exfat,compare,12,delete/entry,docs/b_keep.bin,M,match,,true,1000000000,2026-12-10T02:26:33.000000000Z
+exfat,compare,12,delete/entry_presence,docs/b_keep.bin,M,match,,true,1000000000,2026-12-10T02:26:33.000000000Z
 exfat,compare,12,delete/parent,docs,M,coarse,,,1000000000,2026-12-10T02:26:59.000000000Z

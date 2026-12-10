@@ -11,9 +11,9 @@ ntfs,compare,6,copy/file,docs/a_copy.txt,M,match,,,100,2026-12-10T00:54:32.79362
 ntfs,compare,7,copy_preserve/file,docs/b_keep.bin,B,match,,,100,2026-12-10T00:54:35.922838100Z
 ntfs,compare,7,copy_preserve/preserved,docs/b_keep.bin,M,match,,,100,2026-12-10T00:54:23.436596600Z
 ntfs,compare,8,rename/file,b_renamed.bin,C,match,,,100,2026-12-10T00:54:39.056437000Z
-ntfs,compare,9,delete/entry,a.txt,M,match,,true,100,2026-12-10T00:54:26.537932100Z
+ntfs,compare,9,delete/entry_presence,a.txt,M,match,,true,100,2026-12-10T00:54:26.537932100Z
 ntfs,compare,10,create/file,c.txt,B,match,,,100,2026-12-10T00:54:45.285957500Z
 ntfs,compare,11,modify/file,c.txt,M,match,,,100,2026-12-10T00:54:46.376564900Z
 ntfs,compare,11,modify/file,c.txt,C,match,,,100,2026-12-10T00:54:46.376564900Z
-ntfs,compare,12,delete/entry,docs/b_keep.bin,M,match,,true,100,2026-12-10T00:54:23.436596600Z
+ntfs,compare,12,delete/entry_presence,docs/b_keep.bin,M,match,,true,100,2026-12-10T00:54:23.436596600Z
 ntfs,compare,12,delete/parent,docs,M,match,,,100,2026-12-10T00:54:49.480897500Z
