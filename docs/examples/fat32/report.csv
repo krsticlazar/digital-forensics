@@ -1,0 +1,16 @@
+fs,kind,seq,op,path,field,class,delta_ms,recovered,resolution_ns,time
+fat32,compare,1,mkdir/file,docs,B,coarse,,,1000000000,2026-12-09T23:23:06.000000000Z
+fat32,compare,2,create/file,a.txt,B,missing,,,1000000000,
+fat32,compare,3,create/file,b_renamed.bin,B,coarse,,,1000000000,2026-12-09T23:23:13.000000000Z
+fat32,compare,3,create/file,b_renamed.bin,M,coarse,,,2000000000,2026-12-09T23:23:12.000000000Z
+fat32,compare,4,modify/file,a.txt,M,missing,,,2000000000,
+fat32,compare,5,access/file,a.txt,A,missing,,,86400000000000,
+fat32,compare,6,copy/file,docs/a_copy.txt,B,coarse,,,1000000000,2026-12-09T23:23:22.000000000Z
+fat32,compare,6,copy/file,docs/a_copy.txt,M,coarse,,,2000000000,2026-12-09T23:23:22.000000000Z
+fat32,compare,7,copy_preserve/file,docs/b_keep.bin,B,coarse,,,1000000000,2026-12-09T23:23:25.000000000Z
+fat32,compare,7,copy_preserve/preserved,docs/b_keep.bin,M,coarse,,,2000000000,2026-12-09T23:23:12.000000000Z
+fat32,compare,9,delete/entry,a.txt,M,missing,,false,2000000000,
+fat32,compare,10,create/file,c.txt,B,coarse,,,1000000000,2026-12-09T23:23:34.000000000Z
+fat32,compare,11,modify/file,c.txt,M,coarse,,,2000000000,2026-12-09T23:23:34.000000000Z
+fat32,compare,12,delete/entry,docs/b_keep.bin,M,match,,true,2000000000,2026-12-09T23:23:12.000000000Z
+fat32,compare,12,delete/parent,docs,M,coarse,,,2000000000,2026-12-09T23:23:38.000000000Z
