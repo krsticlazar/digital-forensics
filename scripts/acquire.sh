@@ -11,7 +11,7 @@ die() { echo "REFUSED: $*" >&2; exit 2; }
 DEV_ARG=$1 OUT_ARG=$2 E01=0
 if [ $# -eq 3 ]; then [ "$3" = "--e01" ] || die "unknown option: $3"; E01=1; fi
 [ "$(id -u)" -eq 0 ] || die "run as root (blockdev --setro needs it)"
-for t in blockdev sha256sum dd lsblk findmnt realpath stat; do command -v "$t" >/dev/null || die "missing tool: $t"; done
+for t in blockdev sha256sum dd lsblk findmnt realpath stat truncate; do command -v "$t" >/dev/null || die "missing tool: $t"; done
 if [ "$E01" -eq 1 ]; then for t in ewfacquire ewfverify; do command -v "$t" >/dev/null || die "missing tool: $t"; done; fi
 
 # --- source checks ---
@@ -74,11 +74,20 @@ echo "Device set read-only."
 fail() { echo "FAILED: $*"; echo "Partial output kept for inspection (not chmod'ed): $OUT"; exit 3; }
 trap 'echo "ABORTED (line $LINENO). Partial output, if any, kept: $OUT"' ERR
 
+SRC_SIZE=$(blockdev --getsize64 "$DEV") || fail "cannot read source size"
+[[ "$SRC_SIZE" =~ ^[1-9][0-9]*$ ]] || fail "invalid source size: $SRC_SIZE"
 SRC_HASH=$(sha256sum -- "$DEV" | cut -d' ' -f1)
 echo "Source sha256: $SRC_HASH"
 
 # conv=excl: dd itself refuses a preexisting output file
-dd if="$DEV" of="$OUT" bs=4M conv=noerror,sync,excl status=progress || fail "dd returned an error"
+BLOCK_SIZE=$((4 * 1024 * 1024))
+dd if="$DEV" of="$OUT" bs="$BLOCK_SIZE" iflag=fullblock conv=noerror,sync,excl status=progress || fail "dd returned an error"
+PADDED_SIZE=$((SRC_SIZE + (BLOCK_SIZE - SRC_SIZE % BLOCK_SIZE) % BLOCK_SIZE))
+[ ! -L "$OUT" ] && [ -f "$OUT" ] && [ "$(stat -c %s -- "$OUT")" = "$PADDED_SIZE" ] || fail "unexpected dd output type or size"
+if [ "$PADDED_SIZE" != "$SRC_SIZE" ]; then
+  truncate --no-create -s "$SRC_SIZE" -- "$OUT" || fail "cannot remove final block padding"
+fi
+[ "$(stat -c %s -- "$OUT")" = "$SRC_SIZE" ] || fail "image size does not match source"
 IMG_HASH=$(sha256sum -- "$OUT" | cut -d' ' -f1)
 echo "Image sha256:  $IMG_HASH"
 [ "$SRC_HASH" = "$IMG_HASH" ] || fail "hash mismatch (read errors or source changed)"
