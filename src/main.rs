@@ -1,5 +1,8 @@
 mod body;
+mod compare;
+mod diff;
 mod istat;
+mod report;
 mod timeline;
 mod tsk;
 
