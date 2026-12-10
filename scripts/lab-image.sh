@@ -26,6 +26,11 @@ scenario="${BASH_SOURCE[0]%/*}/scenario.sh"
   printf 'ERROR: lab image, mount directory, or hash already exists; refusing to overwrite\n' >&2
   exit 1
 }
+ground_truth="$lab_dir/$fs-gt.csv"
+[[ ! -e $ground_truth && ! -L $ground_truth ]] || {
+  printf 'ERROR: ground-truth CSV already exists; refusing to overwrite\n' >&2
+  exit 1
+}
 command -v truncate >/dev/null || { printf 'ERROR: truncate is required\n' >&2; exit 1; }
 command -v losetup >/dev/null || { printf 'ERROR: losetup is required\n' >&2; exit 1; }
 command -v mountpoint >/dev/null || { printf 'ERROR: mountpoint is required\n' >&2; exit 1; }
@@ -110,7 +115,7 @@ if mount_info=$(findmnt -n -o SOURCE,FSTYPE,OPTIONS --target "$mount_dir"); then
 else
   printf 'WARNING: unable to inspect mounted filesystem with findmnt\n' >&2
 fi
-bash "$scenario" "$mount_dir" "$lab_dir/$fs-gt.csv"
+bash "$scenario" "$mount_dir" "$ground_truth"
 sudo -n umount -- "$mount_dir"
 mounted=0
 sudo -n losetup -d -- "$loop"
