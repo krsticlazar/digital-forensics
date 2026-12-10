@@ -26,7 +26,9 @@ else
   parent=$(lsblk -n -o PKNAME -- "$source_dev" | head -n1)
   [[ -n $parent ]] || { printf 'ERROR: cannot identify removable parent device\n' >&2; exit 1; }
   parent_dev=$(readlink -f -- "/dev/$parent")
-  [[ $(lsblk -n -o RM -- "$parent_dev" | tr -d '[:space:]') == 1 ]] || { printf 'ERROR: mount source is not on a removable device\n' >&2; exit 1; }
+  removable=$(lsblk -d -n -o RM -- "$parent_dev")
+  device_type=$(cat "/sys/block/$parent/device/type" 2>/dev/null || true)
+  [[ $removable == 1 || $device_type == SD ]] || { printf 'ERROR: mount source is not on a removable device\n' >&2; exit 1; }
   root_source=$(findmnt -n -o SOURCE --target /)
   root_source=${root_source%%\[*}
   root_source=$(readlink -f -- "$root_source") || true
