@@ -1,0 +1,12 @@
+Directory Entry: 515
+Allocated
+File Attributes: Volume Label
+Size: 0
+Name: DFLAB
+
+Directory Entry Times:
+Written:	0000-00-00 00:00:00 (UTC)
+Accessed:	0000-00-00 00:00:00 (UTC)
+Created:	0000-00-00 00:00:00 (UTC)
+
+Sectors:

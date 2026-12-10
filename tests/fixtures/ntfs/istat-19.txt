@@ -1,0 +1,17 @@
+MFT Entry Header Values:
+Entry: 19        Sequence: 19
+$LogFile Sequence Number: 0
+Not Allocated File
+Links: 0
+
+$STANDARD_INFORMATION Attribute Values:
+Flags: Hidden, System
+Owner ID: 0
+Security ID: 0  ()
+Created:	2026-12-10 00:54:04.977064000 (UTC)
+File Modified:	2026-12-10 00:54:04.977064000 (UTC)
+MFT Modified:	2026-12-10 00:54:04.977064000 (UTC)
+Accessed:	2026-12-10 00:54:04.977064000 (UTC)
+
+Attributes: 
+Type: $STANDARD_INFORMATION (16-0)   Name: N/A   Resident   size: 48

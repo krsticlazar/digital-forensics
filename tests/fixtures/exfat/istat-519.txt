@@ -1,0 +1,13 @@
+Directory Entry: 519
+Allocated
+File Attributes: Directory
+Size: 4096
+Name: docs
+
+Directory Entry Times:
+Written:	2026-12-10 02:26:59 (UTC)
+Accessed:	2026-12-10 02:26:58 (UTC)
+Created:	2026-12-10 02:26:26 (UTC)
+
+Sectors:
+4136 4137 4138 4139 4140 4141 4142 4143 

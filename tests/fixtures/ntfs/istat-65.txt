@@ -1,0 +1,30 @@
+MFT Entry Header Values:
+Entry: 65        Sequence: 2
+$LogFile Sequence Number: 0
+Not Allocated File
+Links: 0
+
+$STANDARD_INFORMATION Attribute Values:
+Flags: Archive
+Owner ID: 0
+Security ID: 0  ()
+Created:	2026-12-10 00:54:20.336084200 (UTC)
+File Modified:	2026-12-10 00:54:26.537932100 (UTC)
+MFT Modified:	2026-12-10 00:54:26.537932100 (UTC)
+Accessed:	2026-12-10 00:54:29.675961000 (UTC)
+
+$FILE_NAME Attribute Values:
+Flags: Archive
+Name: a.txt
+Parent MFT Entry: 5 	Sequence: 5
+Allocated Size: 16   	Actual Size: 0
+Created:	2026-12-10 00:54:20.336084200 (UTC)
+File Modified:	2026-12-10 00:54:20.336084200 (UTC)
+MFT Modified:	2026-12-10 00:54:20.336084200 (UTC)
+Accessed:	2026-12-10 00:54:20.336084200 (UTC)
+
+Attributes: 
+Type: $STANDARD_INFORMATION (16-0)   Name: N/A   Resident   size: 48
+Type: $FILE_NAME (48-3)   Name: N/A   Resident   size: 76
+Type: $SECURITY_DESCRIPTOR (80-1)   Name: N/A   Resident   size: 80
+Type: $DATA (128-2)   Name: N/A   Resident   size: 15

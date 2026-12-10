@@ -1,0 +1,13 @@
+Directory Entry: 522
+Allocated
+File Attributes: File, Archive
+Size: 13
+Name: c.txt
+
+Directory Entry Times:
+Written:	2026-12-10 02:26:56 (UTC)
+Accessed:	2026-12-10 02:26:54 (UTC)
+Created:	2026-12-10 02:26:55 (UTC)
+
+Sectors:
+8256 0 0 0 0 0 0 0 

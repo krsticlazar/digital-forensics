@@ -1,0 +1,30 @@
+MFT Entry Header Values:
+Entry: 24        Sequence: 1
+$LogFile Sequence Number: 0
+Allocated File
+Links: 1
+
+$STANDARD_INFORMATION Attribute Values:
+Flags: Hidden, System, Archive
+Owner ID: 0
+Security ID: 257  ()
+Created:	2026-12-10 00:54:04.977064000 (UTC)
+File Modified:	2026-12-10 00:54:04.977064000 (UTC)
+MFT Modified:	2026-12-10 00:54:04.977064000 (UTC)
+Accessed:	2026-12-10 00:54:04.977064000 (UTC)
+
+$FILE_NAME Attribute Values:
+Flags: Hidden, System, Archive, Index View
+Name: $Quota
+Parent MFT Entry: 11 	Sequence: 11
+Allocated Size: 0   	Actual Size: 0
+Created:	2026-12-10 00:54:04.977064000 (UTC)
+File Modified:	2026-12-10 00:54:04.977064000 (UTC)
+MFT Modified:	2026-12-10 00:54:04.977064000 (UTC)
+Accessed:	2026-12-10 00:54:04.977064000 (UTC)
+
+Attributes: 
+Type: $STANDARD_INFORMATION (16-0)   Name: N/A   Resident   size: 72
+Type: $FILE_NAME (48-1)   Name: N/A   Resident   size: 78
+Type: $INDEX_ROOT (144-3)   Name: $O   Resident   size: 88
+Type: $INDEX_ROOT (144-2)   Name: $Q   Resident   size: 208

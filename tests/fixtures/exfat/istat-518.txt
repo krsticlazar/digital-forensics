@@ -1,0 +1,14 @@
+Directory Entry: 518
+Allocated
+File Attributes: Up-Case Table
+Size: 5836
+Name: $UPCASE_TABLE
+
+Directory Entry Times:
+Written:	0000-00-00 00:00:00 (UTC)
+Accessed:	0000-00-00 00:00:00 (UTC)
+Created:	0000-00-00 00:00:00 (UTC)
+
+Sectors:
+4112 4113 4114 4115 4116 4117 4118 4119 
+4120 4121 4122 4123 0 0 0 0 

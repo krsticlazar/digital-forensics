@@ -1,0 +1,13 @@
+Directory Entry: 643
+Allocated
+File Attributes: File, Archive
+Size: 15
+Name: a_copy.txt
+
+Directory Entry Times:
+Written:	2026-12-10 02:26:43 (UTC)
+Accessed:	2026-12-10 02:26:42 (UTC)
+Created:	2026-12-10 02:26:43 (UTC)
+
+Sectors:
+6200 0 0 0 0 0 0 0 

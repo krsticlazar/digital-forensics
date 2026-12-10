@@ -1,0 +1,14 @@
+Directory Entry: 517
+Allocated
+File Attributes: Allocation Bitmap
+Size: 8128
+Name: $ALLOC_BITMAP
+
+Directory Entry Times:
+Written:	0000-00-00 00:00:00 (UTC)
+Accessed:	0000-00-00 00:00:00 (UTC)
+Created:	0000-00-00 00:00:00 (UTC)
+
+Sectors:
+4096 4097 4098 4099 4100 4101 4102 4103 
+4104 4105 4106 4107 4108 4109 4110 4111 

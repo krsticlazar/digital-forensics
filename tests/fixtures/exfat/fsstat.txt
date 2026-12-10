@@ -1,0 +1,36 @@
+FILE SYSTEM INFORMATION
+--------------------------------------------
+File System Type: exFAT
+
+Volume Serial Number: 7bdf-1dd2
+Volume Label (from root directory): DFLAB
+File System Name (from MBR): EXFAT   
+File System Revision: 1.0
+Partition Offset: 0
+Number of FATs: 1
+
+File System Layout (in sectors):
+Range: 0 - 524287
+* Reserved: 0 - 2047
+** Volume Boot Record (VBR): 0 - 11
+*** Boot Sector (MBR): 0
+** Backup Volume Boot Record (VBR): 12 - 23
+*** Backup Boot Sector (MBR): 12
+** FAT alignment space: 24 - 2047
+* FAT 1: 2048 - 2557
+* Data Area alignment space: 2558 - 4095
+* Data Area: 4096 - 524287
+** Cluster Heap: 4096 - 524287
+*** Root Directory: 4128 - 4135
+
+METADATA INFORMATION
+--------------------------------------------
+Metadata Layout (in virtual inodes):
+Range: 2 - 8323077
+* Root Directory: 2
+
+CONTENT INFORMATION
+--------------------------------------------
+Sector Size: 512
+Cluster Size: 4096
+Cluster Range: 2 - 65025

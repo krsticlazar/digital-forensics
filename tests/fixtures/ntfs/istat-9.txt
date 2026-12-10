@@ -1,0 +1,40 @@
+MFT Entry Header Values:
+Entry: 9        Sequence: 9
+$LogFile Sequence Number: 0
+Allocated File
+Links: 1
+
+$STANDARD_INFORMATION Attribute Values:
+Flags: Hidden, System
+Owner ID: 0
+Security ID: 257  ()
+Created:	2026-12-10 00:54:04.977063000 (UTC)
+File Modified:	2026-12-10 00:54:04.977063000 (UTC)
+MFT Modified:	2026-12-10 00:54:04.977063000 (UTC)
+Accessed:	2026-12-10 00:54:04.977063000 (UTC)
+
+$FILE_NAME Attribute Values:
+Flags: Hidden, System, Index View
+Name: $Secure
+Parent MFT Entry: 5 	Sequence: 5
+Allocated Size: 0   	Actual Size: 0
+Created:	2026-12-10 00:54:04.977063000 (UTC)
+File Modified:	2026-12-10 00:54:04.977063000 (UTC)
+MFT Modified:	2026-12-10 00:54:04.977063000 (UTC)
+Accessed:	2026-12-10 00:54:04.977063000 (UTC)
+
+Attributes: 
+Type: $STANDARD_INFORMATION (16-0)   Name: N/A   Resident   size: 72
+Type: $FILE_NAME (48-1)   Name: N/A   Resident   size: 80
+Type: $DATA (128-2)   Name: $SDS   Non-Resident   size: 262396  init_size: 262396
+16395 16396 16397 16398 16399 16400 16401 16402 
+16403 16404 16405 16406 16407 16408 16409 16410 
+16411 16412 16413 16414 16415 16416 16417 16418 
+16419 16420 16421 16422 16423 16424 16425 16426 
+16427 16428 16429 16430 16431 16432 16433 16434 
+16435 16436 16437 16438 16439 16440 16441 16442 
+16443 16444 16445 16446 16447 16448 16449 16450 
+16451 16452 16453 16454 16455 16456 16457 16458 
+16459 
+Type: $INDEX_ROOT (144-3)   Name: $SDH   Resident   size: 144
+Type: $INDEX_ROOT (144-4)   Name: $SII   Resident   size: 128

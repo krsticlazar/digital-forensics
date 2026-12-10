@@ -1,0 +1,30 @@
+MFT Entry Header Values:
+Entry: 67        Sequence: 1
+$LogFile Sequence Number: 0
+Allocated File
+Links: 1
+
+$STANDARD_INFORMATION Attribute Values:
+Flags: Archive
+Owner ID: 0
+Security ID: 0  ()
+Created:	2026-12-10 00:54:32.793373200 (UTC)
+File Modified:	2026-12-10 00:54:32.793628300 (UTC)
+MFT Modified:	2026-12-10 00:54:32.793628300 (UTC)
+Accessed:	2026-12-10 00:54:32.793373200 (UTC)
+
+$FILE_NAME Attribute Values:
+Flags: Archive
+Name: a_copy.txt
+Parent MFT Entry: 64 	Sequence: 1
+Allocated Size: 16   	Actual Size: 0
+Created:	2026-12-10 00:54:32.793373200 (UTC)
+File Modified:	2026-12-10 00:54:32.793373200 (UTC)
+MFT Modified:	2026-12-10 00:54:32.793373200 (UTC)
+Accessed:	2026-12-10 00:54:32.793373200 (UTC)
+
+Attributes: 
+Type: $STANDARD_INFORMATION (16-0)   Name: N/A   Resident   size: 48
+Type: $FILE_NAME (48-3)   Name: N/A   Resident   size: 86
+Type: $SECURITY_DESCRIPTOR (80-1)   Name: N/A   Resident   size: 80
+Type: $DATA (128-2)   Name: N/A   Resident   size: 15

@@ -1,0 +1,30 @@
+MFT Entry Header Values:
+Entry: 6        Sequence: 6
+$LogFile Sequence Number: 0
+Allocated File
+Links: 1
+
+$STANDARD_INFORMATION Attribute Values:
+Flags: Hidden, System
+Owner ID: 0
+Security ID: 256  ()
+Created:	2026-12-10 00:54:04.977062000 (UTC)
+File Modified:	2026-12-10 00:54:04.977062000 (UTC)
+MFT Modified:	2026-12-10 00:54:04.977062000 (UTC)
+Accessed:	2026-12-10 00:54:04.977062000 (UTC)
+
+$FILE_NAME Attribute Values:
+Flags: Hidden, System
+Name: $Bitmap
+Parent MFT Entry: 5 	Sequence: 5
+Allocated Size: 16384   	Actual Size: 16384
+Created:	2026-12-10 00:54:04.977062000 (UTC)
+File Modified:	2026-12-10 00:54:04.977062000 (UTC)
+MFT Modified:	2026-12-10 00:54:04.977062000 (UTC)
+Accessed:	2026-12-10 00:54:04.977062000 (UTC)
+
+Attributes: 
+Type: $STANDARD_INFORMATION (16-0)   Name: N/A   Resident   size: 72
+Type: $FILE_NAME (48-2)   Name: N/A   Resident   size: 80
+Type: $DATA (128-1)   Name: N/A   Non-Resident   size: 16384  init_size: 16384
+16391 16392 16393 16394 

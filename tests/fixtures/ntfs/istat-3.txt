@@ -1,0 +1,32 @@
+MFT Entry Header Values:
+Entry: 3        Sequence: 3
+$LogFile Sequence Number: 0
+Allocated File
+Links: 1
+
+$STANDARD_INFORMATION Attribute Values:
+Flags: Hidden, System
+Owner ID: 0
+Security ID: 0  ()
+Created:	2026-12-10 00:54:04.977062000 (UTC)
+File Modified:	2026-12-10 00:54:04.977062000 (UTC)
+MFT Modified:	2026-12-10 00:54:04.977062000 (UTC)
+Accessed:	2026-12-10 00:54:04.977062000 (UTC)
+
+$FILE_NAME Attribute Values:
+Flags: Hidden, System
+Name: $Volume
+Parent MFT Entry: 5 	Sequence: 5
+Allocated Size: 0   	Actual Size: 0
+Created:	2026-12-10 00:54:04.977062000 (UTC)
+File Modified:	2026-12-10 00:54:04.977062000 (UTC)
+MFT Modified:	2026-12-10 00:54:04.977062000 (UTC)
+Accessed:	2026-12-10 00:54:04.977062000 (UTC)
+
+Attributes: 
+Type: $STANDARD_INFORMATION (16-0)   Name: N/A   Resident   size: 48
+Type: $FILE_NAME (48-1)   Name: N/A   Resident   size: 80
+Type: $SECURITY_DESCRIPTOR (80-2)   Name: N/A   Resident   size: 100
+Type: $VOLUME_NAME (96-4)   Name: N/A   Resident   size: 0
+Type: $VOLUME_INFORMATION (112-5)   Name: N/A   Resident   size: 12
+Type: $DATA (128-3)   Name: N/A   Resident   size: 0

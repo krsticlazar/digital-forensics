@@ -1,0 +1,2 @@
+Expected: unpartitioned raw filesystem image; mmls exit status 1.
+mmls diagnostic (paths redacted):

@@ -1,0 +1,44 @@
+FILE SYSTEM INFORMATION
+--------------------------------------------
+File System Type: FAT32
+
+OEM Name: mkfs.fat
+Volume ID: 0x2da3534b
+Volume Label (Boot Sector): NO NAME    
+Volume Label (Root Directory):
+File System Type Label: FAT32   
+Next Free Sector (FS Info): 12198
+Free Sector Count (FS Info): 514138
+
+Sectors before file system: 0
+
+File System Layout (in sectors)
+Total Range: 0 - 524287
+* Reserved: 0 - 31
+** Boot Sector: 0
+** FS Info Sector: 1
+** Backup Boot Sector: 6
+* FAT 0: 32 - 4064
+* FAT 1: 4065 - 8097
+* Data Area: 8098 - 524287
+** Cluster Area: 8098 - 524287
+*** Root Directory: 8098 - 8098
+
+METADATA INFORMATION
+--------------------------------------------
+Range: 2 - 8259046
+Root Directory: 2
+
+CONTENT INFORMATION
+--------------------------------------------
+Sector Size: 512
+Cluster Size: 512
+Total Cluster Range: 2 - 516191
+
+FAT CONTENTS (in sectors)
+--------------------------------------------
+8098-8098 (1) -> EOF
+8099-8099 (1) -> EOF
+8101-10148 (2048) -> EOF
+10149-10149 (1) -> EOF
+12198-12198 (1) -> EOF

@@ -1,0 +1,12 @@
+Directory Entry: 516
+Allocated
+File Attributes: Volume GUID
+Size: 0
+Name: $VOLUME_GUID
+
+Directory Entry Times:
+Written:	0000-00-00 00:00:00 (UTC)
+Accessed:	0000-00-00 00:00:00 (UTC)
+Created:	0000-00-00 00:00:00 (UTC)
+
+Sectors:

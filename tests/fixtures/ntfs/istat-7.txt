@@ -1,0 +1,31 @@
+MFT Entry Header Values:
+Entry: 7        Sequence: 7
+$LogFile Sequence Number: 0
+Allocated File
+Links: 1
+
+$STANDARD_INFORMATION Attribute Values:
+Flags: Hidden, System
+Owner ID: 0
+Security ID: 0  ()
+Created:	2026-12-10 00:54:04.977062000 (UTC)
+File Modified:	2026-12-10 00:54:04.977062000 (UTC)
+MFT Modified:	2026-12-10 00:54:04.977062000 (UTC)
+Accessed:	2026-12-10 00:54:04.977062000 (UTC)
+
+$FILE_NAME Attribute Values:
+Flags: Hidden, System
+Name: $Boot
+Parent MFT Entry: 5 	Sequence: 5
+Allocated Size: 8192   	Actual Size: 8192
+Created:	2026-12-10 00:54:04.977062000 (UTC)
+File Modified:	2026-12-10 00:54:04.977062000 (UTC)
+MFT Modified:	2026-12-10 00:54:04.977062000 (UTC)
+Accessed:	2026-12-10 00:54:04.977062000 (UTC)
+
+Attributes: 
+Type: $STANDARD_INFORMATION (16-0)   Name: N/A   Resident   size: 48
+Type: $FILE_NAME (48-2)   Name: N/A   Resident   size: 76
+Type: $SECURITY_DESCRIPTOR (80-3)   Name: N/A   Resident   size: 100
+Type: $DATA (128-1)   Name: N/A   Non-Resident   size: 8192  init_size: 8192
+0 1 
