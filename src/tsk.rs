@@ -1,6 +1,7 @@
 use anyhow::{bail, Context, Result};
 use std::{
-    io::{ErrorKind, Read},
+    fs::File,
+    io::{ErrorKind, Read, Seek, SeekFrom},
     path::Path,
     process::{Command, Stdio},
     thread,
@@ -126,7 +127,35 @@ fn parse_fs_type(fsstat: &str) -> Result<FsType> {
     }
 }
 
+/// Detects the file system from a boot sector (read-only). FAT12/16 and unknown layouts give None.
+fn detect_fs(sector: &[u8]) -> Option<FsType> {
+    let at = |from: usize, want: &[u8]| sector.get(from..from + want.len()) == Some(want);
+    if at(3, b"EXFAT   ") {
+        Some(FsType::Exfat)
+    } else if at(3, b"NTFS    ") {
+        Some(FsType::Ntfs)
+    } else if at(82, b"FAT32   ") && at(22, &[0, 0]) {
+        Some(FsType::Fat32)
+    } else {
+        None
+    }
+}
+
+/// TSK's `-o` offset is in 512-byte sectors by default, so the boot sector is read at offset * 512.
+fn read_boot_sector(image: &Path, offset: u64) -> std::io::Result<[u8; 512]> {
+    let mut file = File::open(image)?;
+    file.seek(SeekFrom::Start(offset.saturating_mul(512)))?;
+    let mut sector = [0; 512];
+    file.read_exact(&mut sector)?;
+    Ok(sector)
+}
+
+/// `fsstat` hangs on unlabelled exFAT (TSK 4.15), so the boot sector decides first; `fsstat`
+/// stays as the fallback for anything else (and errors for unsupported types).
 pub fn fs_type(image: &Path, offset: u64) -> Result<FsType> {
+    if let Some(fs) = read_boot_sector(image, offset).ok().as_ref().and_then(|s| detect_fs(s)) {
+        return Ok(fs);
+    }
     let offset = offset.to_string();
     parse_fs_type(&run_tool("fsstat", &["-o", &offset, &image.to_string_lossy()])?)
 }
@@ -216,6 +245,36 @@ Units are in 512-byte sectors
         assert!(error.to_string().contains("`sleep` timed out after 1 s"));
         let (code, out, _) = run_tool_timeout("echo", &["hi"], Duration::from_secs(5)).unwrap();
         assert_eq!((code, out.as_str()), (0, "hi\n"));
+    }
+
+    fn sector(at: usize, text: &[u8]) -> [u8; 512] {
+        let mut s = [0; 512];
+        s[at..at + text.len()].copy_from_slice(text);
+        s
+    }
+
+    #[test]
+    fn boot_sector_detection() {
+        assert_eq!(detect_fs(&sector(3, b"EXFAT   ")), Some(FsType::Exfat));
+        assert_eq!(detect_fs(&sector(3, b"NTFS    ")), Some(FsType::Ntfs));
+        assert_eq!(detect_fs(&sector(82, b"FAT32   ")), Some(FsType::Fat32));
+        // FAT32 label with a non-zero 16-bit sectors-per-FAT is not FAT32.
+        let mut fat16 = sector(82, b"FAT32   ");
+        fat16[22] = 1;
+        assert_eq!(detect_fs(&fat16), None);
+        assert_eq!(detect_fs(&sector(54, b"FAT16   ")), None);
+        assert_eq!(detect_fs(&[0; 512]), None);
+        assert_eq!(detect_fs(&[0; 10]), None);
+    }
+
+    #[test]
+    fn fs_type_reads_boot_sector_at_offset() {
+        let path = std::env::temp_dir().join(format!("dftimeline-boot-{}", std::process::id()));
+        let mut data = vec![0; 1024];
+        data[512..1024].copy_from_slice(&sector(3, b"EXFAT   "));
+        std::fs::write(&path, data).unwrap();
+        assert_eq!(fs_type(&path, 1).unwrap(), FsType::Exfat);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
