@@ -74,7 +74,7 @@ run_event create b.bin '' sh -c 'set -o noclobber; head -c 1048576 /dev/zero > b
 run_event modify a.txt '' sh -c 'printf "appended\n" >> a.txt'; sleep 3
 run_event access a.txt '' cat -- a.txt >/dev/null; sleep 3
 run_event copy a.txt docs/a_copy.txt cp -- a.txt docs/a_copy.txt; sleep 3
-run_event copy b.bin docs/b_keep.bin cp -p -- b.bin docs/b_keep.bin; sleep 3
+run_event copy_preserve b.bin docs/b_keep.bin cp -p -- b.bin docs/b_keep.bin; sleep 3
 run_event rename b.bin b_renamed.bin mv -- b.bin b_renamed.bin; sleep 3
 run_event delete a.txt '' rm -- a.txt; sleep 3
 run_event create c.txt '' sh -c 'set -o noclobber; printf "before\n" > c.txt'
