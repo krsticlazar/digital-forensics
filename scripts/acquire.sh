@@ -24,19 +24,30 @@ DEV=$(realpath -e -- "$DEV_ARG") || die "source does not exist: $DEV_ARG"
 case "$DEV" in /dev/*) ;; *) die "source must be under /dev: $DEV" ;; esac
 [ -b "$DEV" ] || die "not a block device: $DEV"
 # lsblk lists the device and all children; any mountpoint (or swap) refuses
-MP=$(lsblk -nr -o MOUNTPOINTS "$DEV" | tr -d '[:space:]')
+MP=$(lsblk -nr -o MOUNTPOINTS "$DEV" | tr -d '[:space:]') || die "cannot check source mountpoints: $DEV"
 [ -z "$MP" ] || die "$DEV or one of its partitions is mounted/in use"
 findmnt -rn -S "$DEV" >/dev/null && die "$DEV is mounted"
-# never a system disk: only loop devices or removable/USB disks; never the disk backing / or /boot
-read -r DTYPE DRM DTRAN < <(lsblk -dn -o TYPE,RM,TRAN "$DEV" | awk '{print $1, $2, ($3==""?"-":$3)}')
+# Only loop devices or whole removable/USB/SD disks, excluding system drives.
+DEVICE_INFO=$(lsblk -dn -o TYPE,RM,TRAN "$DEV") || die "cannot identify source: $DEV"
+read -r DTYPE DRM DTRAN <<< "$DEVICE_INFO"
 case "$DTYPE" in
   loop) ;;
-  disk) [ "$DRM" = "1" ] || [ "$DTRAN" = "usb" ] || die "$DEV is not removable/USB; refusing possible system disk" ;;
+  disk)
+    if [ "$DRM" != "1" ] && [ "$DTRAN" != "usb" ]; then
+      [[ "$DEV" =~ ^/dev/mmcblk[0-9]+$ ]] &&
+        SD_TYPE=$(cat "/sys/block/${DEV##*/}/device/type" 2>/dev/null) &&
+        [ "$SD_TYPE" = "SD" ] || die "$DEV is not removable/USB/SD; refusing possible system disk"
+    fi ;;
   *) die "unsupported device type: $DTYPE (use the whole disk or a loop device)" ;;
 esac
 for m in / /boot /boot/efi /home; do
-  s=$(findmnt -n -o SOURCE -T "$m" 2>/dev/null || true); [ -b "${s:-}" ] || continue
-  lsblk -nrp -s -o NAME "$s" | grep -Fxq -- "$DEV" && die "$DEV backs system mount $m"
+  [ -e "$m" ] || continue
+  s=$(findmnt -n -o SOURCE -T "$m") || die "cannot identify system mount $m"
+  s=${s%%\[*}
+  case "$s" in /dev/*) ;; *) continue ;; esac
+  [ -b "$s" ] || die "cannot resolve block source for system mount $m: $s"
+  SYSTEM_DEVICES=$(lsblk -nrp -s -o NAME "$s") || die "cannot identify ancestry for system mount $m"
+  grep -Fxq -- "$DEV" <<< "$SYSTEM_DEVICES" && die "$DEV backs system mount $m"
 done
 echo "Source: $DEV"; lsblk -o NAME,SIZE,TYPE,RO,MODEL,TRAN "$DEV"
 read -r -p "Retype the device path to confirm [$DEV]: " ANS
