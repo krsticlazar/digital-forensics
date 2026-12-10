@@ -100,6 +100,10 @@ pub fn write_report_md<W: Write>(rows: &[ReportRow], hash_txt: Option<&str>, mut
         writeln!(w)?;
     }
 
+    if rows.iter().any(|r| r.op.ends_with("/entry_presence")) {
+        writeln!(w, "Delete rows only check that a deleted entry exists (presence, not time).\n")?;
+    }
+
     writeln!(w, "## Detail\n")?;
     writeln!(w, "| seq | op | path | field | class | delta_ms | recovered | time |")?;
     writeln!(w, "|---|---|---|---|---|---:|---|---|")?;
@@ -130,9 +134,13 @@ pub fn write_report_md<W: Write>(rows: &[ReportRow], hash_txt: Option<&str>, mut
         "FAT and exFAT hold finer values on disk (FAT create and exFAT B/M carry 10 ms, exFAT stores a UTC offset), \
          but TSK 4.15 does not expose them.\n"
     )?;
+    writeln!(
+        w,
+        "FAT and exFAT times are printed with Z but assume TZ=UTC: the real UTC offset is unknown.\n"
+    )?;
 
     writeln!(w, "## Limitations\n")?;
-    writeln!(w, "See [TSK limitations and compensation](docs/tsk-limitations.md).")?;
+    writeln!(w, "See docs/tsk-limitations.md in the repository.")?;
     Ok(())
 }
 
@@ -224,6 +232,14 @@ mod tests {
         assert!(out.contains("| fs | same | changed |"));
         assert!(out.contains("| ntfs | 1 | 1 |"));
         assert!(!out.contains("only_a"));
+    }
+
+    #[test]
+    fn delete_presence_note_only_when_present() {
+        let mut r = row("ntfs", "compare", "match");
+        r.op = "delete/entry_presence".into();
+        assert!(md(&[r], None).contains("(presence, not time)"));
+        assert!(!md(&[row("ntfs", "compare", "match")], None).contains("presence"));
     }
 
     #[test]

@@ -134,9 +134,14 @@ fn main() -> ExitCode {
                 ExitCode::from(if error.is::<timeline::Usage>() { 2 } else { 3 })
             }
         },
-        Command::Compare { timeline_csv, groundtruth_csv, out } => {
-            exit(compare(&timeline_csv, &groundtruth_csv, &out))
-        }
+        Command::Compare { timeline_csv, groundtruth_csv, out } => match compare(&timeline_csv, &groundtruth_csv, &out) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => {
+                eprintln!("dftimeline: sibling hash.txt reports result=MISMATCH: the image changed during the run");
+                ExitCode::from(1)
+            }
+            Err(error) => exit(Err(error)),
+        },
         Command::Diff { timeline_a, timeline_b, out } => exit(diff(&timeline_a, &timeline_b, &out)),
     }
 }
@@ -176,19 +181,22 @@ fn letter(field: Field) -> &'static str {
     }
 }
 
-/// Writes every file into `out`, refusing to overwrite; a failed run removes what it created.
+/// Writes every file into `out`, refusing to overwrite; a failed run removes only the files it created.
 fn write_new(out: &Path, files: &[(&str, Vec<u8>)]) -> Result<()> {
     let paths = files.iter().map(|(name, _)| out.join(name)).collect::<Vec<_>>();
     if let Some(path) = paths.iter().find(|p| p.exists()) {
         return Err(timeline::Usage(format!("{} already exists; refusing to overwrite", path.display())).into());
     }
     fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
+    let mut created = Vec::new();
     let result = paths.iter().zip(files).try_for_each(|(path, (_, bytes))| {
-        timeline::create_new(path)?.write_all(bytes)?;
+        let mut file = timeline::create_new(path)?;
+        created.push(path);
+        file.write_all(bytes)?;
         Ok(())
     });
     if result.is_err() {
-        for path in &paths {
+        for path in created {
             let _ = fs::remove_file(path);
         }
     }
@@ -202,7 +210,8 @@ fn report_files(rows: &[ReportRow], hash: Option<&str>) -> Result<Vec<(&'static 
     Ok(vec![("report.csv", csv), ("report.md", md)])
 }
 
-fn compare(timeline_csv: &Path, groundtruth_csv: &Path, out: &Path) -> Result<()> {
+/// Writes the compare report; returns false when the sibling `hash.txt` says `result=MISMATCH`.
+fn compare(timeline_csv: &Path, groundtruth_csv: &Path, out: &Path) -> Result<bool> {
     let (events, fs_name) = read_events(timeline_csv)?;
     let gt = File::open(groundtruth_csv)
         .map_err(anyhow::Error::from)
@@ -227,11 +236,16 @@ fn compare(timeline_csv: &Path, groundtruth_csv: &Path, out: &Path) -> Result<()
         })
         .collect::<Result<Vec<_>>>()?;
     let hash = fs::read_to_string(timeline_csv.with_file_name("hash.txt")).ok();
+    if hash.is_none() {
+        eprintln!("dftimeline: no hash.txt next to the timeline, integrity not shown");
+    }
+    let intact = !hash.as_deref().is_some_and(|h| h.lines().any(|l| l.trim() == "result=MISMATCH"));
     let mut files = report_files(&rows, hash.as_deref())?;
     if let Some(hash) = hash {
         files.push(("hash.txt", hash.into_bytes()));
     }
-    write_new(out, &files)
+    write_new(out, &files)?;
+    Ok(intact)
 }
 
 fn diff(timeline_a: &Path, timeline_b: &Path, out: &Path) -> Result<()> {
@@ -379,7 +393,7 @@ mod tests {
         let dir = timeline_dir("fat32", tsk::FsType::Fat32);
         let gt_path = PathBuf::from(fixtures("fat32")).join("groundtruth.csv");
         let out = dir.join("out");
-        compare(&dir.join("timeline.csv"), &gt_path, &out).unwrap();
+        assert!(compare(&dir.join("timeline.csv"), &gt_path, &out).unwrap());
 
         let (events, fs_name) = read_events(&dir.join("timeline.csv")).unwrap();
         let gt = compare::read_groundtruth(File::open(&gt_path).unwrap()).unwrap();
@@ -394,6 +408,23 @@ mod tests {
 
         let error = compare(&dir.join("timeline.csv"), &gt_path, &out).unwrap_err();
         assert!(error.is::<timeline::Usage>());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn compare_flags_hash_mismatch_after_writing_report() {
+        let dir = timeline_dir("fat32", tsk::FsType::Fat32);
+        let gt_path = PathBuf::from(fixtures("fat32")).join("groundtruth.csv");
+        let hash = fs::read_to_string(dir.join("hash.txt")).unwrap().replace("result=MATCH", "result=MISMATCH");
+        fs::write(dir.join("hash.txt"), hash).unwrap();
+        let out = dir.join("out");
+        assert!(!compare(&dir.join("timeline.csv"), &gt_path, &out).unwrap());
+        assert!(out.join("report.csv").exists());
+        // Absent hash.txt: still a success (warning only), report says "not provided".
+        fs::remove_file(dir.join("hash.txt")).unwrap();
+        let out2 = dir.join("out2");
+        assert!(compare(&dir.join("timeline.csv"), &gt_path, &out2).unwrap());
+        assert!(fs::read_to_string(out2.join("report.md")).unwrap().contains("not provided"));
         fs::remove_dir_all(dir).unwrap();
     }
 

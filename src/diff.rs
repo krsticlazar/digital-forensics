@@ -48,12 +48,10 @@ pub fn diff_events(a: &[Event], b: &[Event]) -> Vec<DiffRow> {
         for event in events {
             let key = (event.path.as_str(), event.attr, event.field);
             let selected: &mut Option<&Event> = &mut pairs.entry(key).or_insert([None; 2])[side];
-            match selected {
-                None => *selected = Some(event),
-                Some(old) if old.source != "istat" && event.source == "istat" => {
-                    *selected = Some(event);
-                }
-                _ => {}
+            // Duplicates: prefer istat, then the earliest time; a full tie keeps the first in input order.
+            let rank = |e: &Event| (e.source != "istat", timestamp_ns(e.ts));
+            if selected.is_none_or(|old| rank(event) < rank(old)) {
+                *selected = Some(event);
             }
         }
     }
@@ -205,11 +203,11 @@ mod tests {
     }
 
     #[test]
-    fn prefers_first_istat_or_first_body_and_ignores_deleted_flag() {
+    fn prefers_istat_then_earliest_and_ignores_deleted_flag() {
         let body = event("/file", 10, SEC);
         let istat = Event { source: "istat".into(), ..event("/file", 20, SEC) };
-        let a = [body.clone(), istat, Event { source: "istat".into(), ..event("/file", 30, SEC) }];
-        let b = [Event { deleted: true, ..event("/file", 20, SEC) }, body];
+        let a = [body.clone(), Event { source: "istat".into(), ..event("/file", 30, SEC) }, istat];
+        let b = [event("/file", 25, SEC), Event { deleted: true, ..event("/file", 20, SEC) }];
         let rows = diff_events(&a, &b);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].class, DiffClass::Same);
