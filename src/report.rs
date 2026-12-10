@@ -1,5 +1,4 @@
 //! Phase 3 report writers: CSV rows, a Markdown report and per-(fs, class) counts.
-#![allow(dead_code)]
 
 use std::{
     collections::{BTreeMap, BTreeSet},

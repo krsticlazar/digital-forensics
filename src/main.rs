@@ -8,11 +8,14 @@ mod report;
 mod timeline;
 mod tsk;
 
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use report::ReportRow;
 use sha2::{Digest, Sha256};
+use timeline::{Attr, Event, Field};
 use std::{
-    fs::{canonicalize, File},
-    io::{self, BufRead, BufReader, Read},
+    fs::{self, canonicalize, File},
+    io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -131,11 +134,139 @@ fn main() -> ExitCode {
                 ExitCode::from(if error.is::<timeline::Usage>() { 2 } else { 3 })
             }
         },
-        _ => {
-            eprintln!("not implemented");
-            ExitCode::from(2)
+        Command::Compare { timeline_csv, groundtruth_csv, out } => {
+            exit(compare(&timeline_csv, &groundtruth_csv, &out))
+        }
+        Command::Diff { timeline_a, timeline_b, out } => exit(diff(&timeline_a, &timeline_b, &out)),
+    }
+}
+
+/// 0 on success, 2 for bad input or output location, 3 for any other failure.
+fn exit(result: Result<()>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("dftimeline: {error:#}");
+            ExitCode::from(if error.is::<timeline::Usage>() { 2 } else { 3 })
         }
     }
+}
+
+fn usage(path: &Path, error: impl std::fmt::Display) -> anyhow::Error {
+    timeline::Usage(format!("{}: {error:#}", path.display())).into()
+}
+
+/// Events of one `timeline.csv` and the single file system they come from.
+fn read_events(path: &Path) -> Result<(Vec<Event>, String)> {
+    let file = File::open(path).map_err(|e| usage(path, e))?;
+    let events = timeline::read_timeline_csv(file).map_err(|e| usage(path, e))?;
+    let fs = events.first().map(|e| e.fs.clone()).ok_or_else(|| usage(path, "no events"))?;
+    if events.iter().any(|e| e.fs != fs) {
+        return Err(usage(path, "events from more than one file system"));
+    }
+    Ok((events, fs))
+}
+
+fn letter(field: Field) -> &'static str {
+    match field {
+        Field::B => "B",
+        Field::M => "M",
+        Field::A => "A",
+        Field::C => "C",
+    }
+}
+
+/// Writes every file into `out`, refusing to overwrite; a failed run removes what it created.
+fn write_new(out: &Path, files: &[(&str, Vec<u8>)]) -> Result<()> {
+    let paths = files.iter().map(|(name, _)| out.join(name)).collect::<Vec<_>>();
+    if let Some(path) = paths.iter().find(|p| p.exists()) {
+        return Err(timeline::Usage(format!("{} already exists; refusing to overwrite", path.display())).into());
+    }
+    fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
+    let result = paths.iter().zip(files).try_for_each(|(path, (_, bytes))| {
+        timeline::create_new(path)?.write_all(bytes)?;
+        Ok(())
+    });
+    if result.is_err() {
+        for path in &paths {
+            let _ = fs::remove_file(path);
+        }
+    }
+    result
+}
+
+fn report_files(rows: &[ReportRow], hash: Option<&str>) -> Result<Vec<(&'static str, Vec<u8>)>> {
+    let (mut csv, mut md) = (Vec::new(), Vec::new());
+    report::write_report_csv(rows, &mut csv)?;
+    report::write_report_md(rows, hash, &mut md)?;
+    Ok(vec![("report.csv", csv), ("report.md", md)])
+}
+
+fn compare(timeline_csv: &Path, groundtruth_csv: &Path, out: &Path) -> Result<()> {
+    let (events, fs_name) = read_events(timeline_csv)?;
+    let gt = File::open(groundtruth_csv)
+        .map_err(anyhow::Error::from)
+        .and_then(compare::read_groundtruth)
+        .map_err(|e| usage(groundtruth_csv, e))?;
+    let rows = compare::classify(&gt, &events, &fs_name)
+        .iter()
+        .map(|c| {
+            Ok(ReportRow {
+                fs: fs_name.clone(),
+                kind: "compare".into(),
+                seq: Some(c.seq),
+                op: format!("{}/{}", c.op, c.role),
+                path: c.path.clone(),
+                field: letter(c.field).into(),
+                class: c.class.as_str().into(),
+                delta_ms: c.delta_ms,
+                recovered: c.recovered,
+                resolution_ns: c.resolution_ns,
+                time: diff::csv_time(c.event_time)?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let hash = fs::read_to_string(timeline_csv.with_file_name("hash.txt")).ok();
+    let mut files = report_files(&rows, hash.as_deref())?;
+    if let Some(hash) = hash {
+        files.push(("hash.txt", hash.into_bytes()));
+    }
+    write_new(out, &files)
+}
+
+fn diff(timeline_a: &Path, timeline_b: &Path, out: &Path) -> Result<()> {
+    let (a, fs_a) = read_events(timeline_a)?;
+    let (b, fs_b) = read_events(timeline_b)?;
+    let diffs = diff::diff_events(&a, &b);
+    let label = format!("{fs_a}-vs-{fs_b}");
+    let rows = diffs
+        .iter()
+        .map(|d| {
+            Ok(ReportRow {
+                fs: label.clone(),
+                kind: "diff".into(),
+                seq: None,
+                op: match d.attr {
+                    Some(Attr::Si) => "SI",
+                    Some(Attr::Fn) => "FN",
+                    None => "",
+                }
+                .into(),
+                path: d.path.clone(),
+                field: letter(d.field).into(),
+                class: d.class.as_str().into(),
+                delta_ms: d.delta_ns.map(|ns| (ns / 1_000_000) as i64),
+                recovered: None,
+                resolution_ns: d.resolution_ns,
+                time: diff::csv_time(d.b)?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut files = report_files(&rows, None)?;
+    let mut diff_csv = Vec::new();
+    diff::write_diff_csv(&diffs, &mut diff_csv)?;
+    files.push(("diff.csv", diff_csv));
+    write_new(out, &files)
 }
 
 #[cfg(test)]
@@ -213,6 +344,94 @@ mod tests {
         fs::remove_file(image).unwrap();
         fs::remove_file(other).unwrap();
         fs::remove_file(check).unwrap();
+    }
+
+    fn fixtures(name: &str) -> String {
+        format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
+    }
+
+    /// Writes the fixture's timeline.csv (plus hash.txt) into a fresh temp dir.
+    fn timeline_dir(name: &str, fs_type: tsk::FsType) -> PathBuf {
+        let root = fixtures(name);
+        let body = body::parse_body(&fs::read_to_string(format!("{root}/body.txt")).unwrap()).unwrap();
+        let istats: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("istat-"))
+            .map(|p| istat::parse_istat(&fs::read_to_string(p).unwrap(), fs_type).unwrap())
+            .collect();
+        let events = timeline::build_events(fs_type, &body, &istats);
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("dftimeline-wire-{name}-{}-{n}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        timeline::write_timeline_csv(&events, File::create(dir.join("timeline.csv")).unwrap()).unwrap();
+        fs::copy(format!("{root}/hash.txt"), dir.join("hash.txt")).unwrap();
+        dir
+    }
+
+    fn csv_rows(path: PathBuf) -> usize {
+        csv::Reader::from_path(path).unwrap().records().count()
+    }
+
+    #[test]
+    fn compare_pipeline_writes_report_and_refuses_overwrite() {
+        let dir = timeline_dir("fat32", tsk::FsType::Fat32);
+        let gt_path = PathBuf::from(fixtures("fat32")).join("groundtruth.csv");
+        let out = dir.join("out");
+        compare(&dir.join("timeline.csv"), &gt_path, &out).unwrap();
+
+        let (events, fs_name) = read_events(&dir.join("timeline.csv")).unwrap();
+        let gt = compare::read_groundtruth(File::open(&gt_path).unwrap()).unwrap();
+        let classified = compare::classify(&gt, &events, &fs_name);
+        assert!(!classified.is_empty());
+        assert_eq!(csv_rows(out.join("report.csv")), classified.len());
+        let md = fs::read_to_string(out.join("report.md")).unwrap();
+        assert!(md.contains("## Summary"));
+        let hash = fs::read_to_string(dir.join("hash.txt")).unwrap();
+        assert!(md.contains(&format!("```\n{}\n```", hash.trim_end())));
+        assert_eq!(fs::read_to_string(out.join("hash.txt")).unwrap(), hash);
+
+        let error = compare(&dir.join("timeline.csv"), &gt_path, &out).unwrap_err();
+        assert!(error.is::<timeline::Usage>());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn compare_rejects_empty_and_mixed_timelines() {
+        let dir = timeline_dir("fat32", tsk::FsType::Fat32);
+        let csv = fs::read_to_string(dir.join("timeline.csv")).unwrap();
+        let header = csv.lines().next().unwrap();
+        fs::write(dir.join("empty.csv"), format!("{header}\n")).unwrap();
+        let line = csv.lines().nth(1).unwrap().replacen("fat32", "ntfs", 1);
+        fs::write(dir.join("mixed.csv"), format!("{csv}{line}\n")).unwrap();
+        for name in ["empty.csv", "mixed.csv"] {
+            assert!(read_events(&dir.join(name)).unwrap_err().is::<timeline::Usage>(), "{name}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn diff_pipeline_writes_report_and_refuses_overwrite() {
+        let a = timeline_dir("fat32", tsk::FsType::Fat32);
+        let b = timeline_dir("exfat", tsk::FsType::Exfat);
+        let out = a.join("out");
+        diff(&a.join("timeline.csv"), &b.join("timeline.csv"), &out).unwrap();
+
+        let (ea, _) = read_events(&a.join("timeline.csv")).unwrap();
+        let (eb, _) = read_events(&b.join("timeline.csv")).unwrap();
+        let rows = diff::diff_events(&ea, &eb).len();
+        assert!(rows > 0);
+        assert_eq!(csv_rows(out.join("report.csv")), rows);
+        assert_eq!(csv_rows(out.join("diff.csv")), rows);
+        let md = fs::read_to_string(out.join("report.md")).unwrap();
+        assert!(md.contains("| fat32-vs-exfat |"));
+        assert!(md.contains("not provided"));
+
+        let error = diff(&a.join("timeline.csv"), &b.join("timeline.csv"), &out).unwrap_err();
+        assert!(error.is::<timeline::Usage>());
+        fs::remove_dir_all(a).unwrap();
+        fs::remove_dir_all(b).unwrap();
     }
 
     #[test]

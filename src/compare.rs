@@ -1,5 +1,4 @@
 //! Compares a timeline against ground truth: which expected events exist and how close they are.
-#![allow(dead_code)]
 
 use crate::timeline::{Attr, Event, Field, Ts};
 use anyhow::{bail, Context, Result};
@@ -26,6 +25,17 @@ pub enum Class {
     Coarse,
     Differs,
     Missing,
+}
+
+impl Class {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Match => "match",
+            Self::Coarse => "coarse",
+            Self::Differs => "differs",
+            Self::Missing => "missing",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

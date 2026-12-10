@@ -192,8 +192,6 @@ pub fn write_timeline_csv<W: Write>(events: &[Event], writer: W) -> Result<()> {
     Ok(())
 }
 
-// Used by the compare and diff subcommands, wired in later steps.
-#[allow(dead_code)]
 pub fn read_timeline_csv<R: Read>(reader: R) -> Result<Vec<Event>> {
     let mut r = csv::Reader::from_reader(reader);
     if r.headers()?.iter().ne(HEADER) {
@@ -272,7 +270,7 @@ fn hash_txt(before: &str, after: &str) -> String {
     format!("before={before}\nafter={after}\nresult={result}\n")
 }
 
-fn create_new(path: &Path) -> Result<File> {
+pub(crate) fn create_new(path: &Path) -> Result<File> {
     OpenOptions::new()
         .write(true)
         .create_new(true)

@@ -1,5 +1,4 @@
 //! Compare image timelines at their shared timestamp resolution.
-#![allow(dead_code)]
 
 use crate::timeline::{Attr, Event, Field, Ts};
 use chrono::{DateTime, SecondsFormat};
@@ -97,7 +96,7 @@ pub fn diff_events(a: &[Event], b: &[Event]) -> Vec<DiffRow> {
         .collect()
 }
 
-fn csv_time(ts: Option<Ts>) -> io::Result<String> {
+pub(crate) fn csv_time(ts: Option<Ts>) -> io::Result<String> {
     let Some(ts) = ts else {
         return Ok(String::new());
     };
