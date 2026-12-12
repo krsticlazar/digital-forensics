@@ -68,7 +68,7 @@ pub struct Event {
     pub field: Field,
     pub ts: Ts,
     pub resolution_ns: u64,
-    /// From the istat zone label; body times carry no label, so they stay None.
+    /// NTFS only, from the istat zone label; body times carry no label, so they stay None.
     pub utc_offset_min: Option<i32>,
     /// `body` or `istat`.
     pub source: String,
@@ -148,8 +148,8 @@ pub fn build_events(fs: FsType, body: &[BodyEntry], istats: &[Istat]) -> Vec<Eve
                     field,
                     ts,
                     resolution_ns: resolution_ns(fs, field),
-                    // exFAT: TSK ignores the on-disk offset, so the "(UTC)" label is not evidence.
-                    utc_offset_min: if fs == FsType::Exfat { None } else { offset },
+                    // FAT stores no zone and TSK ignores the exFAT one, so their "(UTC)" label is not evidence.
+                    utc_offset_min: if ntfs { offset } else { None },
                     source: source.to_owned(),
                     flag: flag.map(str::to_owned),
                 });
@@ -488,7 +488,7 @@ mod tests {
         let m = pick(&ev, "/c.txt", None, Field::M);
         assert_eq!(m.len(), 1);
         assert_eq!((m[0].ts, m[0].resolution_ns, m[0].source.as_str()), (Ts { secs: 1796858614, nanos: 0 }, 2_000_000_000, "istat"));
-        assert_eq!((m[0].flag.as_deref(), m[0].utc_offset_min, m[0].fs.as_str()), (None, Some(0), "fat32"));
+        assert_eq!((m[0].flag.as_deref(), m[0].utc_offset_min, m[0].fs.as_str()), (None, None, "fat32"));
         assert_eq!(pick(&ev, "/c.txt", None, Field::A)[0].resolution_ns, 86_400_000_000_000);
         assert_eq!(pick(&ev, "/c.txt", None, Field::B)[0].resolution_ns, 1_000_000_000);
         assert!(pick(&ev, "/c.txt", None, Field::C).is_empty());
