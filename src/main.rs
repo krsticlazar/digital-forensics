@@ -8,7 +8,7 @@ mod report;
 mod timeline;
 mod tsk;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::{Parser, Subcommand};
 use report::ReportRow;
 use sha2::{Digest, Sha256};
@@ -171,24 +171,10 @@ fn read_events(path: &Path) -> Result<(Vec<Event>, String)> {
 
 /// Writes every file into `out`, refusing to overwrite; a failed run removes only the files it created.
 fn write_new(out: &Path, files: &[(&str, Vec<u8>)]) -> Result<()> {
-    let paths = files.iter().map(|(name, _)| out.join(name)).collect::<Vec<_>>();
-    if let Some(path) = paths.iter().find(|p| p.symlink_metadata().is_ok()) {
-        return Err(timeline::Usage(format!("{} already exists; refusing to overwrite", path.display())).into());
-    }
-    fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
-    let mut created = Vec::new();
-    let result = paths.iter().zip(files).try_for_each(|(path, (_, bytes))| {
-        let mut file = timeline::create_new(path)?;
-        created.push(path);
-        file.write_all(bytes)?;
-        Ok(())
-    });
-    if result.is_err() {
-        for path in created {
-            let _ = fs::remove_file(path);
-        }
-    }
-    result
+    let names = files.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    let mut new = timeline::NewFiles::new(out, &names)?;
+    let result: Result<()> = files.iter().try_for_each(|(name, bytes)| Ok(new.create(name)?.write_all(bytes)?));
+    new.cleanup_on_err(result)
 }
 
 fn report_files(rows: &[ReportRow], hash: Option<&str>) -> Result<Vec<(&'static str, Vec<u8>)>> {
@@ -439,6 +425,14 @@ mod tests {
         assert!(error.is::<timeline::Usage>());
         fs::remove_dir_all(a).unwrap();
         fs::remove_dir_all(b).unwrap();
+    }
+
+    #[test]
+    fn report_output_under_a_regular_file_is_usage() {
+        let file = fixture("plain", b"x");
+        let error = write_new(&file.join("out"), &[("report.csv", Vec::new())]).unwrap_err();
+        assert!(error.is::<timeline::Usage>(), "{error:#}");
+        fs::remove_file(file).unwrap();
     }
 
     #[test]
