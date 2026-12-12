@@ -27,14 +27,20 @@ trap cleanup EXIT
 before=$(sha256sum -- "$image" | awk '{print $1}')
 run_fsstat() {
     local status
-    if timeout --kill-after=5s 30s fsstat "$1"; then return 0; else status=$?; fi
+    if timeout --kill-after=5s 30s fsstat "$@"; then return 0; else status=$?; fi
     if [[ $status == 124 || $status == 137 ]]; then echo "ERROR: fsstat timed out after 30 seconds" >&2; fi
     return "$status"
 }
 
-# mmls rejects the planned raw filesystem images; fsstat success confirms that
-# this is the expected unpartitioned layout rather than an unreadable image.
+# A partitioned image is read at its single data partition (same row rule as src/tsk.rs).
+# mmls rejects a raw filesystem image; fsstat success confirms that it is the
+# unpartitioned layout (offset 0) rather than an unreadable image.
+offset=0
 if mmls "$image" >"$tmp/mmls.txt" 2>&1; then
+    # $3+0 drops the leading zeros of mmls sector numbers
+    starts=$(awk '$1 ~ /:$/ && $2 != "Meta" && $2 !~ /^-/ && $3 ~ /^[0-9]+$/ { print $3+0 }' "$tmp/mmls.txt")
+    [[ $starts =~ ^[0-9]+$ ]] || { echo "ERROR: image must have exactly one data partition" >&2; exit 1; }
+    offset=$starts
     mv -- "$tmp/mmls.txt" "$out/mmls.txt"
 else
     mmls_status=$?
@@ -51,14 +57,14 @@ else
 fi
 
 if [[ ! -s $tmp/fsstat.txt ]]; then
-    run_fsstat "$image" >"$tmp/fsstat.txt" 2>"$tmp/fsstat.err" || {
+    run_fsstat -o "$offset" "$image" >"$tmp/fsstat.txt" 2>"$tmp/fsstat.err" || {
         redact "$tmp/fsstat.err" >&2
         echo "ERROR: fsstat failed" >&2
         exit 1
     }
 fi
 mv -- "$tmp/fsstat.txt" "$out/fsstat.txt"
-fls -r -m / "$image" >"$tmp/body.txt" 2>"$tmp/fls.err" || {
+fls -r -m / -o "$offset" "$image" >"$tmp/body.txt" 2>"$tmp/fls.err" || {
     redact "$tmp/fls.err" >&2
     echo "ERROR: fls failed" >&2
     exit 1
@@ -69,7 +75,7 @@ mv -- "$tmp/body.txt" "$out/body.txt"
 awk '{ n=split($0, f, /\|/); i=n-8; m=n-7; if (n >= 11 && f[i] ~ /^[0-9]+(-[0-9]+-[0-9]+)?$/ && f[m] !~ /^[Vv]\//) { split(f[i], a, "-"); print a[1] } }' "$out/body.txt" | sort -nu >"$tmp/inodes.txt"
 while IFS= read -r inode; do
     [[ -n $inode ]] || continue
-    istat "$image" "$inode" >"$tmp/istat-$inode.txt" 2>"$tmp/istat.err" || {
+    istat -o "$offset" "$image" "$inode">"$tmp/istat-$inode.txt" 2>"$tmp/istat.err" || {
         redact "$tmp/istat.err" >&2
         echo "ERROR: istat failed for inode $inode" >&2
         exit 1
