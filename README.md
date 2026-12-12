@@ -26,7 +26,7 @@ dftimeline diff out/fat32/timeline.csv out/exfat/timeline.csv --out out/diff
 - `compare` poredi `timeline.csv` sa ground truth fajlom i piše `report.csv` i `report.md`.
 - `diff` poredi dve vremenske linije (npr. FAT32 i exFAT) i piše `report.csv`, `report.md` i `diff.csv`.
 
-`report.csv` i `report.md` sadrže klasu svakog reda (`compare`: `match`, `coarse`, `differs`, `missing`; `diff`: `same`, `changed`, `only_a`, `only_b`), tabelu rezolucija vremena po fajl-sistemu i blok sa hešom slike (`hash.txt`). Prihvatljiv prozor za `compare` je `(t_start - r, t_end]`, gde je `r` rezolucija polja. Redovi za `delete` proveravaju samo da obrisan unos postoji, ne i vreme.
+`report.csv` i `report.md` sadrže klasu svakog reda (`compare`: `match`, `coarse`, `differs`, `missing`; `diff`: `same`, `changed`, `only_a`, `only_b`), tabelu rezolucija vremena po fajl-sistemu i blok sa hešom slike (`hash.txt`). Prihvatljiv prozor za `compare` je `(t_start - r, t_end]`, gde je `r` rezolucija polja. Redovi za `delete` proveravaju samo da obrisan unos postoji, ne i vreme. FAT i exFAT vremena ispisuju se sa oznakom `Z`, ali uz pretpostavku `TZ=UTC`: stvarni UTC pomak nije poznat.
 
 `compare` čita `hash.txt` pored `timeline.csv`. Ako je `result=MISMATCH`, izveštaj se ipak upiše, ispiše se upozorenje i izlazni kod je 1. Ako `hash.txt` ne postoji, ispisuje se upozorenje `no hash.txt next to the timeline, integrity not shown`, a izlazni kod se ne menja.
 
