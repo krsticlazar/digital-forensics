@@ -368,10 +368,9 @@ mod tests {
         let ev = events("exfat", FsType::Exfat);
         let out = classify(&gt("exfat"), &ev, "exfat");
         // a_copy.txt B = 02:26:43.000 is a floor of the true time, window (43.0628 - r, 43.1301]: inside
-        // only if r > 62.8 ms; the expectation comes from the declared resolution, not from the classifier.
+        // with the 1 s exFAT B resolution.
         let c = one(&out, 6, "file", Field::B);
-        let table = crate::timeline::RESOLUTION_NS.iter().find(|(f, _)| *f == FsType::Exfat).unwrap().1;
-        assert_eq!(c.resolution_ns, table[Field::B as usize]);
+        assert_eq!(c.resolution_ns, 1_000_000_000);
         assert_eq!(c.class, Class::Coarse);
         assert_eq!(one(&out, 3, "file", Field::B).path, "b_renamed.bin");
         assert_eq!(one(&out, 9, "entry_presence", Field::M).recovered, Some(false));
