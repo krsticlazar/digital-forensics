@@ -39,9 +39,15 @@ fn parse_line(line: &str) -> Result<BodyEntry> {
     let [inode, mode, _uid, _gid, size, atime, mtime, ctime, crtime]: [&str; 9] =
         parts[n - 9..].try_into()?;
 
-    let (name, deleted) = match joined.strip_suffix(" (deleted)") {
-        Some(stripped) => (stripped, true),
-        None => (joined.as_str(), false),
+    // TSK writes ` ($FILE_NAME)` before the deletion tag. A `(deleted-realloc)` name points to a
+    // live inode, so it is not deleted and keeps its tag in the path.
+    const REALLOC: &str = " (deleted-realloc)";
+    let (name, deleted, realloc) = if let Some(s) = joined.strip_suffix(" (deleted)") {
+        (s, true, false)
+    } else if let Some(s) = joined.strip_suffix(REALLOC) {
+        (s, false, true)
+    } else {
+        (joined.as_str(), false, false)
     };
     let (name, attr) = match name.strip_suffix(" ($FILE_NAME)") {
         Some(stripped) => (stripped, Some(Attr::Fn)),
@@ -49,7 +55,7 @@ fn parse_line(line: &str) -> Result<BodyEntry> {
     };
 
     Ok(BodyEntry {
-        name: name.to_owned(),
+        name: if realloc { format!("{name}{REALLOC}") } else { name.to_owned() },
         inode: inode.to_owned(),
         mode: mode.to_owned(),
         size: size
@@ -121,6 +127,26 @@ mod tests {
         assert_eq!(entry.attr, Some(Attr::Fn));
         assert_eq!(entry.inode, "4-48-2");
         assert!(!entry.deleted);
+    }
+
+    #[test]
+    fn file_name_attribute_before_deletion_tags() {
+        let text = "0|/x ($FILE_NAME) (deleted-realloc)|70-48-2|r/rr|0|0|1|1|1|1|1\n\
+                    0|/x (deleted-realloc)|70-128-1|r/rr|0|0|1|1|1|1|1\n\
+                    0|/y ($FILE_NAME) (deleted)|71-48-3|r/rr|0|0|1|1|1|1|1";
+        let got: Vec<_> = parse_body(text)
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.name, e.attr, e.deleted))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("/x (deleted-realloc)".to_owned(), Some(Attr::Fn), false),
+                ("/x (deleted-realloc)".to_owned(), None, false),
+                ("/y".to_owned(), Some(Attr::Fn), true),
+            ]
+        );
     }
 
     #[test]
