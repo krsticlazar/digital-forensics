@@ -19,7 +19,7 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Runs a TSK tool without a shell and returns (exit code, stdout, stderr).
 /// A tool still running after 120 s is killed and reported as an error.
-pub fn run_tool_status(name: &str, args: &[&str]) -> Result<(i32, String, String)> {
+fn run_tool_status(name: &str, args: &[&str]) -> Result<(i32, String, String)> {
     run_tool_timeout(name, args, TOOL_TIMEOUT)
 }
 

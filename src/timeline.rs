@@ -18,10 +18,25 @@ pub struct Ts {
     pub nanos: u32,
 }
 
+impl Ts {
+    pub fn ns(self) -> i128 {
+        i128::from(self.secs) * i128::from(SEC) + i128::from(self.nanos)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Attr {
     Si,
     Fn,
+}
+
+impl Attr {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Si => "SI",
+            Self::Fn => "FN",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -30,6 +45,17 @@ pub enum Field {
     M,
     A,
     C,
+}
+
+impl Field {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::B => "B",
+            Self::M => "M",
+            Self::A => "A",
+            Self::C => "C",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,7 +82,7 @@ const SEC: u64 = 1_000_000_000;
 /// FAT32 B is 1 s: TSK adds the whole-second part of ctimeten (fat32 istat-8 Created 23:23:13 vs
 /// written 23:23:12) but does not expose centiseconds. M stays 2 s, A 1 day.
 /// exFAT B/M are 1 s: the disk has 10 ms and a UTC offset, but TSK 4.15 exposes neither.
-pub(crate) const RESOLUTION_NS: [(FsType, [u64; 4]); 3] = [
+const RESOLUTION_NS: [(FsType, [u64; 4]); 3] = [
     (FsType::Fat32, [SEC, 2 * SEC, 86_400 * SEC, 0]),
     (FsType::Exfat, [SEC, SEC, 2 * SEC, 0]),
     (FsType::Ntfs, [100, 100, 100, 100]),
@@ -156,7 +182,7 @@ const HEADER: [&str; 11] = [
     "fs", "inode", "path", "deleted", "attr", "field", "time_utc", "resolution_ns", "utc_offset_min", "source", "flag",
 ];
 
-fn format_ts(ts: Ts) -> Result<String> {
+pub(crate) fn format_ts(ts: Ts) -> Result<String> {
     let dt = DateTime::from_timestamp(ts.secs, ts.nanos).with_context(|| format!("time out of range: {}", ts.secs))?;
     Ok(dt.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string())
 }
@@ -170,17 +196,8 @@ pub fn write_timeline_csv<W: Write>(events: &[Event], writer: W) -> Result<()> {
             &e.inode,
             &e.path,
             if e.deleted { "true" } else { "false" },
-            match e.attr {
-                Some(Attr::Si) => "SI",
-                Some(Attr::Fn) => "FN",
-                None => "",
-            },
-            match e.field {
-                Field::B => "B",
-                Field::M => "M",
-                Field::A => "A",
-                Field::C => "C",
-            },
+            e.attr.map_or("", Attr::as_str),
+            e.field.as_str(),
             &format_ts(e.ts)?,
             &e.resolution_ns.to_string(),
             &e.utc_offset_min.map(|m| m.to_string()).unwrap_or_default(),
@@ -310,7 +327,8 @@ pub fn run(image: &Path, out: &Path, offset: Option<u64>) -> Result<Outcome> {
         return Err(Usage(format!("{} is not a regular file", image.display())).into());
     }
     let files = ["timeline.csv", "body.txt", "hash.txt"].map(|n| out.join(n));
-    if let Some(f) = files.iter().find(|f| f.exists()) {
+    // symlink_metadata, not exists(): a dangling symlink counts, so the cleanup below never removes it.
+    if let Some(f) = files.iter().find(|f| f.symlink_metadata().is_ok()) {
         return Err(Usage(format!("{} already exists; refusing to overwrite", f.display())).into());
     }
     fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
@@ -355,6 +373,20 @@ fn build(image: &Path, offset: Option<u64>, files: &[std::path::PathBuf; 3]) -> 
 
     let after = crate::sha256(image).with_context(|| format!("cannot hash {}", image.display()))?;
     finish(&files[2], &before, &after, failed, inodes.len())
+}
+
+/// Events built from `tests/fixtures/<dir>` (body.txt and every istat-*).
+#[cfg(test)]
+pub(crate) fn fixture_events(dir: &str, fs: FsType) -> Vec<Event> {
+    let root = format!("{}/tests/fixtures/{dir}", env!("CARGO_MANIFEST_DIR"));
+    let body = parse_body(&std::fs::read_to_string(format!("{root}/body.txt")).unwrap()).unwrap();
+    let istats: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("istat-"))
+        .map(|p| parse_istat(&std::fs::read_to_string(p).unwrap(), fs).unwrap())
+        .collect();
+    build_events(fs, &body, &istats)
 }
 
 #[cfg(test)]
@@ -419,6 +451,17 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn run_keeps_a_dangling_symlink_in_the_output_dir() {
+        let dir = temp_dir("dangling");
+        fs::write(dir.join("img"), b"x").unwrap();
+        std::os::unix::fs::symlink("nowhere", dir.join("hash.txt")).unwrap();
+        assert!(run(&dir.join("img"), &dir, None).unwrap_err().downcast_ref::<Usage>().is_some());
+        assert!(dir.join("hash.txt").symlink_metadata().is_ok());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn run_refuses_non_file_and_existing_output() {
         let dir = temp_dir("refuse");
@@ -435,26 +478,13 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
-    fn load(dir: &str, fs: FsType) -> Vec<Event> {
-        let root = format!("{}/tests/fixtures/{dir}", env!("CARGO_MANIFEST_DIR"));
-        let body = parse_body(&std::fs::read_to_string(format!("{root}/body.txt")).unwrap()).unwrap();
-        let mut istats = Vec::new();
-        for f in std::fs::read_dir(&root).unwrap() {
-            let p = f.unwrap().path();
-            if p.file_name().unwrap().to_str().unwrap().starts_with("istat-") {
-                istats.push(parse_istat(&std::fs::read_to_string(p).unwrap(), fs).unwrap());
-            }
-        }
-        build_events(fs, &body, &istats)
-    }
-
     fn pick<'a>(ev: &'a [Event], path: &str, attr: Option<Attr>, field: Field) -> Vec<&'a Event> {
         ev.iter().filter(|e| e.path == path && e.attr == attr && e.field == field).collect()
     }
 
     #[test]
     fn fat32_c_txt() {
-        let ev = load("fat32", FsType::Fat32);
+        let ev = fixture_events("fat32", FsType::Fat32);
         let m = pick(&ev, "/c.txt", None, Field::M);
         assert_eq!(m.len(), 1);
         assert_eq!((m[0].ts, m[0].resolution_ns, m[0].source.as_str()), (Ts { secs: 1796858614, nanos: 0 }, 2_000_000_000, "istat"));
@@ -466,7 +496,7 @@ mod tests {
 
     #[test]
     fn fat32_deleted_and_virtual() {
-        let ev = load("fat32", FsType::Fat32);
+        let ev = fixture_events("fat32", FsType::Fat32);
         for p in ["/b.bin", "/docs/b_keep.bin"] {
             let rows: Vec<_> = ev.iter().filter(|e| e.path == p).collect();
             assert_eq!(rows.len(), 3);
@@ -479,7 +509,7 @@ mod tests {
 
     #[test]
     fn exfat_resolutions_and_empty_metadata() {
-        let ev = load("exfat", FsType::Exfat);
+        let ev = fixture_events("exfat", FsType::Exfat);
         let get = |f| pick(&ev, "/c.txt", None, f)[0];
         assert_eq!((get(Field::M).ts.secs, get(Field::M).resolution_ns), (1796869616, SEC));
         assert_eq!((get(Field::B).ts.secs, get(Field::B).resolution_ns), (1796869615, SEC));
@@ -493,7 +523,7 @@ mod tests {
 
     #[test]
     fn ntfs_docs_si_subsecond_and_fn() {
-        let ev = load("ntfs", FsType::Ntfs);
+        let ev = fixture_events("ntfs", FsType::Ntfs);
         let b = pick(&ev, "/docs", Some(Attr::Si), Field::B);
         assert_eq!(b.len(), 1);
         assert_eq!((b[0].ts, b[0].resolution_ns, b[0].source.as_str()), (Ts { secs: 1796864056, nanos: 612_837_200 }, 100, "istat"));
@@ -505,7 +535,7 @@ mod tests {
 
     #[test]
     fn ntfs_deleted_and_streams() {
-        let ev = load("ntfs", FsType::Ntfs);
+        let ev = fixture_events("ntfs", FsType::Ntfs);
         for attr in [Attr::Si, Attr::Fn] {
             let m = pick(&ev, "/docs/b_keep.bin", Some(attr), Field::M);
             assert_eq!(m.len(), 1);
@@ -522,11 +552,10 @@ mod tests {
         let istat = Istat {
             inode: "7".into(),
             allocated: true,
-            name: None,
             entries: vec![IstatEntry {
                 attr: None,
                 field: Field::M,
-                time: IstatTime { secs: istat_secs, nanos: 5, digits: 9, utc_offset_min: Some(0) },
+                time: IstatTime { secs: istat_secs, nanos: 5, utc_offset_min: Some(0) },
                 name: None,
             }],
         };
@@ -552,7 +581,7 @@ mod tests {
     #[test]
     fn csv_round_trip_and_format() {
         for (dir, fs) in [("fat32", FsType::Fat32), ("exfat", FsType::Exfat), ("ntfs", FsType::Ntfs)] {
-            let ev = load(dir, fs);
+            let ev = fixture_events(dir, fs);
             assert!(ev.windows(2).all(|w| w[0].ts <= w[1].ts));
             let mut buf = Vec::new();
             write_timeline_csv(&ev, &mut buf).unwrap();

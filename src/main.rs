@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use report::ReportRow;
 use sha2::{Digest, Sha256};
-use timeline::{Attr, Event, Field};
+use timeline::{Attr, Event};
 use std::{
     fs::{self, canonicalize, File},
     io::{self, BufRead, BufReader, Read, Write},
@@ -129,10 +129,7 @@ fn main() -> ExitCode {
                 }
                 ExitCode::from(outcome.exit_code())
             }
-            Err(error) => {
-                eprintln!("dftimeline: {error:#}");
-                ExitCode::from(if error.is::<timeline::Usage>() { 2 } else { 3 })
-            }
+            Err(error) => exit(Err(error)),
         },
         Command::Compare { timeline_csv, groundtruth_csv, out } => match compare(&timeline_csv, &groundtruth_csv, &out) {
             Ok(true) => ExitCode::SUCCESS,
@@ -172,19 +169,10 @@ fn read_events(path: &Path) -> Result<(Vec<Event>, String)> {
     Ok((events, fs))
 }
 
-fn letter(field: Field) -> &'static str {
-    match field {
-        Field::B => "B",
-        Field::M => "M",
-        Field::A => "A",
-        Field::C => "C",
-    }
-}
-
 /// Writes every file into `out`, refusing to overwrite; a failed run removes only the files it created.
 fn write_new(out: &Path, files: &[(&str, Vec<u8>)]) -> Result<()> {
     let paths = files.iter().map(|(name, _)| out.join(name)).collect::<Vec<_>>();
-    if let Some(path) = paths.iter().find(|p| p.exists()) {
+    if let Some(path) = paths.iter().find(|p| p.symlink_metadata().is_ok()) {
         return Err(timeline::Usage(format!("{} already exists; refusing to overwrite", path.display())).into());
     }
     fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
@@ -226,7 +214,7 @@ fn compare(timeline_csv: &Path, groundtruth_csv: &Path, out: &Path) -> Result<bo
                 seq: Some(c.seq),
                 op: format!("{}/{}", c.op, c.role),
                 path: c.path.clone(),
-                field: letter(c.field).into(),
+                field: c.field.as_str().into(),
                 class: c.class.as_str().into(),
                 delta_ms: c.delta_ms,
                 recovered: c.recovered,
@@ -260,14 +248,9 @@ fn diff(timeline_a: &Path, timeline_b: &Path, out: &Path) -> Result<()> {
                 fs: label.clone(),
                 kind: "diff".into(),
                 seq: None,
-                op: match d.attr {
-                    Some(Attr::Si) => "SI",
-                    Some(Attr::Fn) => "FN",
-                    None => "",
-                }
-                .into(),
+                op: d.attr.map_or("", Attr::as_str).into(),
                 path: d.path.clone(),
-                field: letter(d.field).into(),
+                field: d.field.as_str().into(),
                 class: d.class.as_str().into(),
                 delta_ms: d.delta_ns.map(|ns| (ns / 1_000_000) as i64),
                 recovered: None,
@@ -367,14 +350,7 @@ mod tests {
     /// Writes the fixture's timeline.csv (plus hash.txt) into a fresh temp dir.
     fn timeline_dir(name: &str, fs_type: tsk::FsType) -> PathBuf {
         let root = fixtures(name);
-        let body = body::parse_body(&fs::read_to_string(format!("{root}/body.txt")).unwrap()).unwrap();
-        let istats: Vec<_> = fs::read_dir(&root)
-            .unwrap()
-            .map(|f| f.unwrap().path())
-            .filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("istat-"))
-            .map(|p| istat::parse_istat(&fs::read_to_string(p).unwrap(), fs_type).unwrap())
-            .collect();
-        let events = timeline::build_events(fs_type, &body, &istats);
+        let events = timeline::fixture_events(name, fs_type);
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("dftimeline-wire-{name}-{}-{n}", std::process::id()));

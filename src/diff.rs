@@ -1,10 +1,10 @@
 //! Compare image timelines at their shared timestamp resolution.
 
-use crate::timeline::{Attr, Event, Field, Ts};
-use chrono::{DateTime, SecondsFormat};
+use crate::timeline::{format_ts, Attr, Event, Field, Ts};
+use anyhow::Result;
 use std::{
     collections::BTreeMap,
-    io::{self, Write},
+    io::Write,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,10 +38,6 @@ pub struct DiffRow {
     pub resolution_ns: u64,
 }
 
-fn timestamp_ns(ts: Ts) -> i128 {
-    i128::from(ts.secs) * 1_000_000_000 + i128::from(ts.nanos)
-}
-
 pub fn diff_events(a: &[Event], b: &[Event]) -> Vec<DiffRow> {
     let mut pairs = BTreeMap::new();
     for (side, events) in [a, b].into_iter().enumerate() {
@@ -49,7 +45,7 @@ pub fn diff_events(a: &[Event], b: &[Event]) -> Vec<DiffRow> {
             let key = (event.path.as_str(), event.attr, event.field);
             let selected: &mut Option<&Event> = &mut pairs.entry(key).or_insert([None; 2])[side];
             // Duplicates: prefer istat, then the earliest time; a full tie keeps the first in input order.
-            let rank = |e: &Event| (e.source != "istat", timestamp_ns(e.ts));
+            let rank = |e: &Event| (e.source != "istat", e.ts.ns());
             if selected.is_none_or(|old| rank(event) < rank(old)) {
                 *selected = Some(event);
             }
@@ -67,8 +63,8 @@ pub fn diff_events(a: &[Event], b: &[Event]) -> Vec<DiffRow> {
                 .unwrap_or_default();
             let (class, delta_ns) = match (a, b) {
                 (Some(a), Some(b)) => {
-                    let a_ns = timestamp_ns(a.ts);
-                    let b_ns = timestamp_ns(b.ts);
+                    let a_ns = a.ts.ns();
+                    let b_ns = b.ts.ns();
                     let bucket_ns = i128::from(resolution_ns.max(1));
                     if a_ns.div_euclid(bucket_ns) == b_ns.div_euclid(bucket_ns) {
                         (DiffClass::Same, None)
@@ -94,40 +90,25 @@ pub fn diff_events(a: &[Event], b: &[Event]) -> Vec<DiffRow> {
         .collect()
 }
 
-pub(crate) fn csv_time(ts: Option<Ts>) -> io::Result<String> {
-    let Some(ts) = ts else {
-        return Ok(String::new());
-    };
-    let time = DateTime::from_timestamp(ts.secs, ts.nanos)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "timestamp out of range"))?;
-    Ok(time.to_rfc3339_opts(SecondsFormat::Nanos, true))
+/// Empty for a missing time.
+pub(crate) fn csv_time(ts: Option<Ts>) -> Result<String> {
+    Ok(ts.map(format_ts).transpose()?.unwrap_or_default())
 }
 
-pub fn write_diff_csv<W: Write>(rows: &[DiffRow], w: W) -> io::Result<()> {
+pub fn write_diff_csv<W: Write>(rows: &[DiffRow], w: W) -> Result<()> {
     let mut w = csv::Writer::from_writer(w);
     w.write_record([
         "path", "attr", "field", "class", "time_a", "time_b", "delta_ms", "resolution_ns",
     ])?;
     for row in rows {
-        let attr = match row.attr {
-            Some(Attr::Si) => "SI",
-            Some(Attr::Fn) => "FN",
-            None => "",
-        };
-        let field = match row.field {
-            Field::B => "B",
-            Field::M => "M",
-            Field::A => "A",
-            Field::C => "C",
-        };
         let delta_ms = row
             .delta_ns
             .map(|delta| (delta / 1_000_000).to_string())
             .unwrap_or_default();
         w.write_record([
-            &row.path,
-            attr,
-            field,
+            row.path.as_str(),
+            row.attr.map_or("", Attr::as_str),
+            row.field.as_str(),
             row.class.as_str(),
             &csv_time(row.a)?,
             &csv_time(row.b)?,
@@ -135,13 +116,14 @@ pub fn write_diff_csv<W: Write>(rows: &[DiffRow], w: W) -> io::Result<()> {
             &row.resolution_ns.to_string(),
         ])?;
     }
-    w.flush()
+    w.flush()?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{body::parse_body, istat::parse_istat, timeline::build_events, tsk::FsType};
+    use crate::{timeline::fixture_events, tsk::FsType};
 
     const SEC: u64 = 1_000_000_000;
 
@@ -235,18 +217,6 @@ mod tests {
                 "/missing,,M,only_a,1970-01-01T00:00:01.000000000Z,,,1000000000\n",
             )
         );
-    }
-
-    fn fixture_events(dir: &str, fs: FsType) -> Vec<Event> {
-        let root = format!("{}/tests/fixtures/{dir}", env!("CARGO_MANIFEST_DIR"));
-        let body = parse_body(&std::fs::read_to_string(format!("{root}/body.txt")).unwrap()).unwrap();
-        let istats: Vec<_> = std::fs::read_dir(&root)
-            .unwrap()
-            .map(|file| file.unwrap().path())
-            .filter(|path| path.file_name().unwrap().to_str().unwrap().starts_with("istat-"))
-            .map(|path| parse_istat(&std::fs::read_to_string(path).unwrap(), fs).unwrap())
-            .collect();
-        build_events(fs, &body, &istats)
     }
 
     #[test]

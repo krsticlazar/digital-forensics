@@ -1,9 +1,7 @@
 //! Golden test: every classified row on the fixtures equals the hand-derived `expected_rows*.csv`.
 use crate::{
-    body::parse_body,
     compare::{classify, read_groundtruth},
-    istat::parse_istat,
-    timeline::build_events,
+    timeline::fixture_events,
     tsk::FsType,
 };
 use std::collections::BTreeMap;
@@ -15,14 +13,7 @@ fn root(name: &str) -> String {
 /// Sorted `seq,role,field,class,delta_ms` lines produced by the classifier.
 fn rows(name: &str, fs: FsType, gt_file: &str) -> Vec<String> {
     let root = root(name);
-    let body = parse_body(&std::fs::read_to_string(format!("{root}/body.txt")).unwrap()).unwrap();
-    let istats: Vec<_> = std::fs::read_dir(&root)
-        .unwrap()
-        .map(|f| f.unwrap().path())
-        .filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("istat-"))
-        .map(|p| parse_istat(&std::fs::read_to_string(p).unwrap(), fs).unwrap())
-        .collect();
-    let events = build_events(fs, &body, &istats);
+    let events = fixture_events(name, fs);
     let gt = read_groundtruth(std::fs::File::open(format!("{root}/{gt_file}")).unwrap()).unwrap();
     let mut v: Vec<(u32, String)> = classify(&gt, &events, name)
         .into_iter()

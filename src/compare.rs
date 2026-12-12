@@ -62,10 +62,6 @@ fn rfc_ns(s: &str) -> Result<i128> {
     Ok(i128::from(dt.timestamp()) * i128::from(SEC) + i128::from(dt.timestamp_subsec_nanos()))
 }
 
-fn ts_ns(ts: Ts) -> i128 {
-    i128::from(ts.secs) * i128::from(SEC) + i128::from(ts.nanos)
-}
-
 /// Reads `groundtruth.csv`, sorted by `seq`.
 pub fn read_groundtruth<R: Read>(reader: R) -> Result<Vec<GtRow>> {
     let mut r = csv::Reader::from_reader(reader);
@@ -237,10 +233,10 @@ fn classify_one(gt: &[GtRow], events: &[Event], row: &GtRow, role: &str, field: 
     }
     // A preserved M is expected to equal the source file's M event once both are floored to the
     // destination event's resolution; any other field must fall in the op window.
-    let src = (role == "preserved").then(|| find(events, &final_path(gt, row.seq, &row.path), Field::M, attr).next().map(|s| ts_ns(s.ts)));
+    let src = (role == "preserved").then(|| find(events, &final_path(gt, row.seq, &row.path), Field::M, attr).next().map(|s| s.ts.ns()));
     let best = find(events, path, field, attr)
         .filter_map(|e| {
-            let (t, r) = (ts_ns(e.ts), i128::from(e.resolution_ns));
+            let (t, r) = (e.ts.ns(), i128::from(e.resolution_ns));
             let (inside, d) = match src {
                 Some(Some(s)) => {
                     let r = r.max(1);
@@ -267,7 +263,7 @@ fn classify_one(gt: &[GtRow], events: &[Event], row: &GtRow, role: &str, field: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{body::parse_body, istat::parse_istat, timeline::build_events, tsk::FsType};
+    use crate::{timeline::fixture_events, tsk::FsType};
 
     fn dir(name: &str) -> String {
         format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
@@ -275,18 +271,6 @@ mod tests {
 
     fn gt(name: &str) -> Vec<GtRow> {
         read_groundtruth(std::fs::File::open(format!("{}/groundtruth.csv", dir(name))).unwrap()).unwrap()
-    }
-
-    fn events(name: &str, fs: FsType) -> Vec<Event> {
-        let root = dir(name);
-        let body = parse_body(&std::fs::read_to_string(format!("{root}/body.txt")).unwrap()).unwrap();
-        let istats: Vec<_> = std::fs::read_dir(&root)
-            .unwrap()
-            .map(|f| f.unwrap().path())
-            .filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("istat-"))
-            .map(|p| parse_istat(&std::fs::read_to_string(p).unwrap(), fs).unwrap())
-            .collect();
-        build_events(fs, &body, &istats)
     }
 
     fn one<'a>(out: &'a [Classified], seq: u32, role: &str, field: Field) -> &'a Classified {
@@ -321,7 +305,7 @@ mod tests {
 
     #[test]
     fn ntfs_match_rename_and_directory_m() {
-        let out = classify(&gt("ntfs"), &events("ntfs", FsType::Ntfs), "ntfs");
+        let out = classify(&gt("ntfs"), &fixture_events("ntfs", FsType::Ntfs), "ntfs");
         // copy a.txt -> docs/a_copy.txt, B = 00:54:32.7933732 inside [32.7749, 32.9088].
         let c = one(&out, 6, "file", Field::B);
         assert_eq!((c.class, c.path.as_str(), c.resolution_ns, c.delta_ms), (Class::Match, "docs/a_copy.txt", 100, None));
@@ -344,7 +328,7 @@ mod tests {
 
     #[test]
     fn fat32_coarse_missing_and_recovered() {
-        let out = classify(&gt("fat32"), &events("fat32", FsType::Fat32), "fat32");
+        let out = classify(&gt("fat32"), &fixture_events("fat32", FsType::Fat32), "fat32");
         // copy a.txt -> docs/a_copy.txt: B = 23:23:22 (1 s) inside [21.446, 23.532].
         let c = one(&out, 6, "file", Field::B);
         assert_eq!((c.class, c.resolution_ns, c.delta_ms), (Class::Coarse, 1_000_000_000, None));
@@ -365,7 +349,7 @@ mod tests {
 
     #[test]
     fn exfat_class_follows_event_resolution() {
-        let ev = events("exfat", FsType::Exfat);
+        let ev = fixture_events("exfat", FsType::Exfat);
         let out = classify(&gt("exfat"), &ev, "exfat");
         // a_copy.txt B = 02:26:43.000 is a floor of the true time, window (43.0628 - r, 43.1301]: inside
         // with the 1 s exFAT B resolution.

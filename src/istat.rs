@@ -8,8 +8,6 @@ pub struct IstatTime {
     /// Seconds since the epoch of the printed wall-clock value (UTC unless `utc_offset_min` says otherwise).
     pub secs: i64,
     pub nanos: u32,
-    /// Fractional digits TSK printed (0 for whole seconds, 9 for NTFS).
-    pub digits: u8,
     /// Offset from a numeric zone label such as `(UTC+0100)`; None when the label is not numeric.
     pub utc_offset_min: Option<i32>,
 }
@@ -26,8 +24,6 @@ pub struct IstatEntry {
 pub struct Istat {
     pub inode: String,
     pub allocated: bool,
-    /// FAT/exFAT entry name, or the first `$FILE_NAME` name on NTFS.
-    pub name: Option<String>,
     pub entries: Vec<IstatEntry>,
 }
 
@@ -60,7 +56,6 @@ fn parse_time(v: &str) -> Result<Option<IstatTime>> {
     Ok(Some(IstatTime {
         secs: dt.and_utc().timestamp(),
         nanos,
-        digits: digits as u8,
         utc_offset_min: zone_offset(zone),
     }))
 }
@@ -86,7 +81,6 @@ pub fn parse_istat(text: &str, fs: FsType) -> Result<Istat> {
     let ntfs = fs == FsType::Ntfs;
     let mut inode = None;
     let mut allocated = None;
-    let mut name = None;
     let mut entries = Vec::new();
     let mut attr = None;
     let mut cur_name: Option<String> = None;
@@ -109,9 +103,6 @@ pub fn parse_istat(text: &str, fs: FsType) -> Result<Istat> {
             attr = None;
         } else if let Some(v) = line.strip_prefix("Name:") {
             cur_name = Some(v.trim().to_string());
-            if !ntfs || attr == Some(Attr::Fn) {
-                name.get_or_insert_with(|| v.trim().to_string());
-            }
         } else if let Some((label, v)) = line.split_once(':') {
             let field = match label {
                 "Written" | "File Modified" => Field::M,
@@ -136,7 +127,6 @@ pub fn parse_istat(text: &str, fs: FsType) -> Result<Istat> {
     Ok(Istat {
         inode: inode.context("istat output has no entry number")?,
         allocated: allocated.context("istat output has no allocation status")?,
-        name,
         entries,
     })
 }
@@ -156,10 +146,10 @@ mod tests {
     #[test]
     fn fat32_file() {
         let i = parse_istat(&load("fat32", 22), FsType::Fat32).unwrap();
-        assert_eq!((i.inode.as_str(), i.allocated, i.name.as_deref()), ("22", true, Some("A_COPY.TXT")));
+        assert_eq!((i.inode.as_str(), i.allocated, i.entries[0].name.as_deref()), ("22", true, Some("A_COPY.TXT")));
         assert_eq!(i.entries.len(), 3);
         let m = get(&i, None, Field::M)[0];
-        assert_eq!((m.time.secs, m.time.nanos, m.time.digits), (1796858602, 0, 0));
+        assert_eq!((m.time.secs, m.time.nanos), (1796858602, 0));
         assert_eq!(m.time.utc_offset_min, Some(0));
         assert_eq!(get(&i, None, Field::B)[0].time.secs, 1796858602);
         assert_eq!(get(&i, None, Field::A)[0].time.secs, 1796774400);
@@ -169,7 +159,7 @@ mod tests {
     fn fat32_deleted() {
         let i = parse_istat(&load("fat32", 8), FsType::Fat32).unwrap();
         assert!(!i.allocated);
-        assert_eq!(i.name.as_deref(), Some("_.BIN"));
+        assert_eq!(i.entries[0].name.as_deref(), Some("_.BIN"));
     }
 
     #[test]
@@ -185,10 +175,10 @@ mod tests {
     #[test]
     fn ntfs_dir_nanos() {
         let i = parse_istat(&load("ntfs", 64), FsType::Ntfs).unwrap();
-        assert_eq!((i.inode.as_str(), i.allocated, i.name.as_deref()), ("64", true, Some("docs")));
+        assert_eq!((i.inode.as_str(), i.allocated), ("64", true));
         assert_eq!(i.entries.len(), 8);
         let b = get(&i, Some(Attr::Si), Field::B)[0];
-        assert_eq!((b.time.nanos, b.time.digits), (612837200, 9));
+        assert_eq!(b.time.nanos, 612837200);
         assert_eq!(b.name, None);
         let fnb = get(&i, Some(Attr::Fn), Field::B)[0];
         assert_eq!(fnb.name.as_deref(), Some("docs"));
@@ -200,9 +190,9 @@ mod tests {
     fn ntfs_deleted_si_differs_from_fn() {
         let i = parse_istat(&load("ntfs", 68), FsType::Ntfs).unwrap();
         assert!(!i.allocated);
-        assert_eq!(i.name.as_deref(), Some("b_keep.bin"));
         let si = get(&i, Some(Attr::Si), Field::M)[0];
         let f = get(&i, Some(Attr::Fn), Field::M)[0];
+        assert_eq!(f.name.as_deref(), Some("b_keep.bin"));
         assert_eq!(si.time.nanos, 436596600);
         assert_eq!(f.time.nanos, 922838100);
         assert!(si.time.secs < f.time.secs);
@@ -213,7 +203,7 @@ mod tests {
         let i = parse_istat(&load("ntfs", 0), FsType::Ntfs).unwrap();
         assert!(get(&i, Some(Attr::Si), Field::B).is_empty());
         assert_eq!(get(&i, Some(Attr::Fn), Field::B).len(), 1);
-        assert_eq!(i.name.as_deref(), Some("$MFT"));
+        assert_eq!(get(&i, Some(Attr::Fn), Field::B)[0].name.as_deref(), Some("$MFT"));
     }
 
     #[test]
@@ -235,6 +225,6 @@ mod tests {
         assert_eq!(zone_offset("UTC-0530"), Some(-330));
         assert_eq!(zone_offset("CET"), None);
         let t = parse_time("2026-01-01 00:00:00.5 (UTC+0100)").unwrap().unwrap();
-        assert_eq!((t.nanos, t.digits, t.utc_offset_min), (500_000_000, 1, Some(60)));
+        assert_eq!((t.nanos, t.utc_offset_min), (500_000_000, Some(60)));
     }
 }
