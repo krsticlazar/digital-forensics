@@ -1,7 +1,7 @@
 fs,kind,seq,op,path,field,class,delta_ms,recovered,resolution_ns,time
-fat32-vs-exfat,diff,,,/b.bin,B,only_a,,,1000000000,
-fat32-vs-exfat,diff,,,/b.bin,M,only_a,,,2000000000,
-fat32-vs-exfat,diff,,,/b.bin,A,only_a,,,86400000000000,
+fat32-vs-exfat,diff,,,/b.bin,B,only_a,,,1000000000,2026-12-09T23:23:13.000000000Z
+fat32-vs-exfat,diff,,,/b.bin,M,only_a,,,2000000000,2026-12-09T23:23:12.000000000Z
+fat32-vs-exfat,diff,,,/b.bin,A,only_a,,,86400000000000,2026-12-09T00:00:00.000000000Z
 fat32-vs-exfat,diff,,,/b_renamed.bin,B,changed,11000000,,1000000000,2026-12-10T02:26:33.000000000Z
 fat32-vs-exfat,diff,,,/b_renamed.bin,M,changed,11001000,,2000000000,2026-12-10T02:26:33.000000000Z
 fat32-vs-exfat,diff,,,/b_renamed.bin,A,changed,95206000,,86400000000000,2026-12-10T02:26:46.000000000Z

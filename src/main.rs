@@ -241,7 +241,7 @@ fn diff(timeline_a: &Path, timeline_b: &Path, out: &Path) -> Result<()> {
                 delta_ms: d.delta_ms(),
                 recovered: None,
                 resolution_ns: d.resolution_ns,
-                time: diff::csv_time(d.b)?,
+                time: diff::csv_time(d.b.or(d.a))?,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -433,6 +433,11 @@ mod tests {
         let md = fs::read_to_string(out.join("report.md")).unwrap();
         assert!(md.contains("| fat32-vs-exfat |"));
         assert!(md.contains("not provided"));
+        // only_a rows take their time from timeline A.
+        let report = csv::Reader::from_path(out.join("report.csv")).unwrap().into_records().map(Result::unwrap);
+        let only_a: Vec<_> = report.filter(|r| &r[6] == "only_a").collect();
+        assert!(!only_a.is_empty());
+        assert!(only_a.iter().all(|r| !r[10].is_empty()));
 
         let error = diff(&a.join("timeline.csv"), &b.join("timeline.csv"), &out).unwrap_err();
         assert!(error.is::<timeline::Usage>());
