@@ -81,7 +81,7 @@ fn check_file(check: &Path, image: &Path, digest: &str) -> io::Result<bool> {
             continue;
         };
         if canonicalize(path).is_ok_and(|path| path == canonical_image) {
-            return Ok(expected == digest);
+            return Ok(expected.eq_ignore_ascii_case(digest));
         }
     }
     Err(io::Error::new(
@@ -291,6 +291,19 @@ mod tests {
             format!("{}  {}\n", "0".repeat(64), image.display()).as_bytes(),
         );
         assert!(!check_file(&check, &image, &sha256(&image).unwrap()).unwrap());
+        fs::remove_file(image).unwrap();
+        fs::remove_file(check).unwrap();
+    }
+
+    #[test]
+    fn uppercase_checksum_matches() {
+        let image = fixture("image", b"abc");
+        let digest = sha256(&image).unwrap();
+        let check = fixture(
+            "check",
+            format!("{}  {}\n", digest.to_uppercase(), image.display()).as_bytes(),
+        );
+        assert!(check_file(&check, &image, &digest).unwrap());
         fs::remove_file(image).unwrap();
         fs::remove_file(check).unwrap();
     }
