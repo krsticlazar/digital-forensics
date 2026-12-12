@@ -209,13 +209,16 @@ fn compare(timeline_csv: &Path, groundtruth_csv: &Path, out: &Path) -> Result<bo
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let hash = fs::read_to_string(timeline_csv.with_file_name("hash.txt")).ok();
+    let hash_path = timeline_csv.with_file_name("hash.txt");
+    let hash = fs::read_to_string(&hash_path).ok();
     if hash.is_none() {
         eprintln!("dftimeline: no hash.txt next to the timeline, integrity not shown");
     }
     let intact = !hash.as_deref().is_some_and(|h| h.lines().any(|l| l.trim() == "result=MISMATCH"));
     let mut files = report_files(&rows, hash.as_deref())?;
-    if let Some(hash) = hash {
+    // With --out set to the timeline folder, the hash.txt already there is the one the report embeds.
+    let in_place = canonicalize(&hash_path).is_ok_and(|p| canonicalize(out.join("hash.txt")).is_ok_and(|q| q == p));
+    if let Some(hash) = hash.filter(|_| !in_place) {
         files.push(("hash.txt", hash.into_bytes()));
     }
     write_new(out, &files)?;
@@ -383,6 +386,17 @@ mod tests {
 
         let error = compare(&dir.join("timeline.csv"), &gt_path, &out).unwrap_err();
         assert!(error.is::<timeline::Usage>());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn compare_writes_into_the_timeline_folder() {
+        let dir = timeline_dir("fat32", tsk::FsType::Fat32);
+        let gt_path = PathBuf::from(fixtures("fat32")).join("groundtruth.csv");
+        let hash = fs::read_to_string(dir.join("hash.txt")).unwrap();
+        assert!(compare(&dir.join("timeline.csv"), &gt_path, &dir).unwrap());
+        assert_eq!(fs::read_to_string(dir.join("hash.txt")).unwrap(), hash);
+        assert!(fs::read_to_string(dir.join("report.md")).unwrap().contains(hash.trim_end()));
         fs::remove_dir_all(dir).unwrap();
     }
 
