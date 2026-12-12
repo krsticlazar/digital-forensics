@@ -8,7 +8,7 @@ mod report;
 mod timeline;
 mod tsk;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::{Parser, Subcommand};
 use report::ReportRow;
 use sha2::{Digest, Sha256};
@@ -81,7 +81,7 @@ fn check_file(check: &Path, image: &Path, digest: &str) -> io::Result<bool> {
             continue;
         };
         if canonicalize(path).is_ok_and(|path| path == canonical_image) {
-            return Ok(expected == digest);
+            return Ok(expected.eq_ignore_ascii_case(digest));
         }
     }
     Err(io::Error::new(
@@ -171,24 +171,10 @@ fn read_events(path: &Path) -> Result<(Vec<Event>, String)> {
 
 /// Writes every file into `out`, refusing to overwrite; a failed run removes only the files it created.
 fn write_new(out: &Path, files: &[(&str, Vec<u8>)]) -> Result<()> {
-    let paths = files.iter().map(|(name, _)| out.join(name)).collect::<Vec<_>>();
-    if let Some(path) = paths.iter().find(|p| p.symlink_metadata().is_ok()) {
-        return Err(timeline::Usage(format!("{} already exists; refusing to overwrite", path.display())).into());
-    }
-    fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
-    let mut created = Vec::new();
-    let result = paths.iter().zip(files).try_for_each(|(path, (_, bytes))| {
-        let mut file = timeline::create_new(path)?;
-        created.push(path);
-        file.write_all(bytes)?;
-        Ok(())
-    });
-    if result.is_err() {
-        for path in created {
-            let _ = fs::remove_file(path);
-        }
-    }
-    result
+    let names = files.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    let mut new = timeline::NewFiles::new(out, &names)?;
+    let result: Result<()> = files.iter().try_for_each(|(name, bytes)| Ok(new.create(name)?.write_all(bytes)?));
+    new.cleanup_on_err(result)
 }
 
 fn report_files(rows: &[ReportRow], hash: Option<&str>) -> Result<Vec<(&'static str, Vec<u8>)>> {
@@ -223,13 +209,16 @@ fn compare(timeline_csv: &Path, groundtruth_csv: &Path, out: &Path) -> Result<bo
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let hash = fs::read_to_string(timeline_csv.with_file_name("hash.txt")).ok();
+    let hash_path = timeline_csv.with_file_name("hash.txt");
+    let hash = fs::read_to_string(&hash_path).ok();
     if hash.is_none() {
         eprintln!("dftimeline: no hash.txt next to the timeline, integrity not shown");
     }
     let intact = !hash.as_deref().is_some_and(|h| h.lines().any(|l| l.trim() == "result=MISMATCH"));
     let mut files = report_files(&rows, hash.as_deref())?;
-    if let Some(hash) = hash {
+    // With --out set to the timeline folder, the hash.txt already there is the one the report embeds.
+    let in_place = canonicalize(&hash_path).is_ok_and(|p| canonicalize(out.join("hash.txt")).is_ok_and(|q| q == p));
+    if let Some(hash) = hash.filter(|_| !in_place) {
         files.push(("hash.txt", hash.into_bytes()));
     }
     write_new(out, &files)?;
@@ -255,7 +244,7 @@ fn diff(timeline_a: &Path, timeline_b: &Path, out: &Path) -> Result<()> {
                 delta_ms: d.delta_ms(),
                 recovered: None,
                 resolution_ns: d.resolution_ns,
-                time: diff::csv_time(d.b)?,
+                time: diff::csv_time(d.b.or(d.a))?,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -305,6 +294,19 @@ mod tests {
             format!("{}  {}\n", "0".repeat(64), image.display()).as_bytes(),
         );
         assert!(!check_file(&check, &image, &sha256(&image).unwrap()).unwrap());
+        fs::remove_file(image).unwrap();
+        fs::remove_file(check).unwrap();
+    }
+
+    #[test]
+    fn uppercase_checksum_matches() {
+        let image = fixture("image", b"abc");
+        let digest = sha256(&image).unwrap();
+        let check = fixture(
+            "check",
+            format!("{}  {}\n", digest.to_uppercase(), image.display()).as_bytes(),
+        );
+        assert!(check_file(&check, &image, &digest).unwrap());
         fs::remove_file(image).unwrap();
         fs::remove_file(check).unwrap();
     }
@@ -388,6 +390,17 @@ mod tests {
     }
 
     #[test]
+    fn compare_writes_into_the_timeline_folder() {
+        let dir = timeline_dir("fat32", tsk::FsType::Fat32);
+        let gt_path = PathBuf::from(fixtures("fat32")).join("groundtruth.csv");
+        let hash = fs::read_to_string(dir.join("hash.txt")).unwrap();
+        assert!(compare(&dir.join("timeline.csv"), &gt_path, &dir).unwrap());
+        assert_eq!(fs::read_to_string(dir.join("hash.txt")).unwrap(), hash);
+        assert!(fs::read_to_string(dir.join("report.md")).unwrap().contains(hash.trim_end()));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn compare_flags_hash_mismatch_after_writing_report() {
         let dir = timeline_dir("fat32", tsk::FsType::Fat32);
         let gt_path = PathBuf::from(fixtures("fat32")).join("groundtruth.csv");
@@ -434,11 +447,24 @@ mod tests {
         let md = fs::read_to_string(out.join("report.md")).unwrap();
         assert!(md.contains("| fat32-vs-exfat |"));
         assert!(md.contains("not provided"));
+        // only_a rows take their time from timeline A.
+        let report = csv::Reader::from_path(out.join("report.csv")).unwrap().into_records().map(Result::unwrap);
+        let only_a: Vec<_> = report.filter(|r| &r[6] == "only_a").collect();
+        assert!(!only_a.is_empty());
+        assert!(only_a.iter().all(|r| !r[10].is_empty()));
 
         let error = diff(&a.join("timeline.csv"), &b.join("timeline.csv"), &out).unwrap_err();
         assert!(error.is::<timeline::Usage>());
         fs::remove_dir_all(a).unwrap();
         fs::remove_dir_all(b).unwrap();
+    }
+
+    #[test]
+    fn report_output_under_a_regular_file_is_usage() {
+        let file = fixture("plain", b"x");
+        let error = write_new(&file.join("out"), &[("report.csv", Vec::new())]).unwrap_err();
+        assert!(error.is::<timeline::Usage>(), "{error:#}");
+        fs::remove_file(file).unwrap();
     }
 
     #[test]

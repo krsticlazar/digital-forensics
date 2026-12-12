@@ -8,7 +8,7 @@ use std::{
     fmt,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 /// A timestamp: whole seconds plus nanoseconds, no floats.
@@ -287,12 +287,43 @@ fn hash_txt(before: &str, after: &str) -> String {
     format!("before={before}\nafter={after}\nresult={result}\n")
 }
 
-pub(crate) fn create_new(path: &Path) -> Result<File> {
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .with_context(|| format!("cannot create {}", path.display()))
+/// Output files in one folder that are never overwritten. Shared by `timeline`, `compare` and `diff`.
+pub(crate) struct NewFiles {
+    out: PathBuf,
+    created: Vec<PathBuf>,
+}
+
+impl NewFiles {
+    /// Refuses when any of `names` already exists in `out`, then creates `out`. Both are exit 2.
+    pub(crate) fn new(out: &Path, names: &[&str]) -> Result<Self> {
+        // symlink_metadata, not exists(): a dangling symlink counts, so the cleanup never removes it.
+        if let Some(path) = names.iter().map(|n| out.join(n)).find(|p| p.symlink_metadata().is_ok()) {
+            return Err(Usage(format!("{} already exists; refusing to overwrite", path.display())).into());
+        }
+        fs::create_dir_all(out).map_err(|e| Usage(format!("cannot create {}: {e}", out.display())))?;
+        Ok(Self { out: out.to_owned(), created: Vec::new() })
+    }
+
+    pub(crate) fn create(&mut self, name: &str) -> Result<File> {
+        let path = self.out.join(name);
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| Usage(format!("cannot create {}: {e}", path.display())))?;
+        self.created.push(path);
+        Ok(file)
+    }
+
+    /// On error removes only the files this run created; files another run made meanwhile stay.
+    pub(crate) fn cleanup_on_err<T>(self, result: Result<T>) -> Result<T> {
+        if result.is_err() {
+            for path in &self.created {
+                let _ = fs::remove_file(path);
+            }
+        }
+        result
+    }
 }
 
 /// What a finished run found: whether the image hash held and how many istat calls failed.
@@ -315,8 +346,8 @@ impl Outcome {
 }
 
 /// Writes `hash.txt` and summarises the run.
-fn finish(hash_file: &Path, before: &str, after: &str, istat_failed: usize, istat_total: usize) -> Result<Outcome> {
-    create_new(hash_file)?.write_all(hash_txt(before, after).as_bytes())?;
+fn finish(mut hash_file: File, before: &str, after: &str, istat_failed: usize, istat_total: usize) -> Result<Outcome> {
+    hash_file.write_all(hash_txt(before, after).as_bytes())?;
     Ok(Outcome { hash_ok: before == after, istat_failed, istat_total })
 }
 
@@ -326,23 +357,12 @@ pub fn run(image: &Path, out: &Path, offset: Option<u64>) -> Result<Outcome> {
     if !fs::metadata(image).is_ok_and(|m| m.is_file()) {
         return Err(Usage(format!("{} is not a regular file", image.display())).into());
     }
-    let files = ["timeline.csv", "body.txt", "hash.txt"].map(|n| out.join(n));
-    // symlink_metadata, not exists(): a dangling symlink counts, so the cleanup below never removes it.
-    if let Some(f) = files.iter().find(|f| f.symlink_metadata().is_ok()) {
-        return Err(Usage(format!("{} already exists; refusing to overwrite", f.display())).into());
-    }
-    fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
-    let result = build(image, offset, &files);
-    if result.is_err() {
-        // None of the three existed before this run, so any present now was created by it.
-        for f in &files {
-            let _ = fs::remove_file(f);
-        }
-    }
-    result
+    let mut files = NewFiles::new(out, &["timeline.csv", "body.txt", "hash.txt"])?;
+    let result = build(image, offset, &mut files);
+    files.cleanup_on_err(result)
 }
 
-fn build(image: &Path, offset: Option<u64>, files: &[std::path::PathBuf; 3]) -> Result<Outcome> {
+fn build(image: &Path, offset: Option<u64>, files: &mut NewFiles) -> Result<Outcome> {
     let before = crate::sha256(image).with_context(|| format!("cannot hash {}", image.display()))?;
 
     let img = image.to_string_lossy();
@@ -350,7 +370,7 @@ fn build(image: &Path, offset: Option<u64>, files: &[std::path::PathBuf; 3]) -> 
     let fs_type = tsk::fs_type(image, offset)?;
     let off = offset.to_string();
     let body_text = tsk::run_tool("fls", &["-r", "-m", "/", "-o", &off, &img])?;
-    create_new(&files[1])?.write_all(body_text.as_bytes())?;
+    files.create("body.txt")?.write_all(body_text.as_bytes())?;
     let body = parse_body(&body_text)?;
 
     let mut istats = Vec::new();
@@ -369,10 +389,10 @@ fn build(image: &Path, offset: Option<u64>, files: &[std::path::PathBuf; 3]) -> 
     }
     eprintln!("istat: {failed} of {} failed", inodes.len());
     let events = build_events(fs_type, &body, &istats);
-    write_timeline_csv(&events, create_new(&files[0])?)?;
+    write_timeline_csv(&events, files.create("timeline.csv")?)?;
 
     let after = crate::sha256(image).with_context(|| format!("cannot hash {}", image.display()))?;
-    finish(&files[2], &before, &after, failed, inodes.len())
+    finish(files.create("hash.txt")?, &before, &after, failed, inodes.len())
 }
 
 /// Events built from `tests/fixtures/<dir>` (body.txt and every istat-*).
@@ -427,12 +447,13 @@ mod tests {
     #[test]
     fn exit_codes_and_mismatch_hash_file() {
         let dir = temp_dir("exit");
-        let ok = finish(&dir.join("match.txt"), "a", "a", 0, 5).unwrap();
+        let file = |name: &str| File::create(dir.join(name)).unwrap();
+        let ok = finish(file("match.txt"), "a", "a", 0, 5).unwrap();
         assert_eq!((ok.hash_ok, ok.exit_code()), (true, 0));
-        let bad = finish(&dir.join("mismatch.txt"), "a", "b", 0, 5).unwrap();
+        let bad = finish(file("mismatch.txt"), "a", "b", 0, 5).unwrap();
         assert_eq!((bad.hash_ok, bad.exit_code()), (false, 1));
         assert!(fs::read_to_string(dir.join("mismatch.txt")).unwrap().ends_with("result=MISMATCH\n"));
-        let partial = finish(&dir.join("partial.txt"), "a", "a", 2, 5).unwrap();
+        let partial = finish(file("partial.txt"), "a", "a", 2, 5).unwrap();
         assert_eq!((partial.istat_failed, partial.istat_total, partial.exit_code()), (2, 5, 3));
         // A changed image outranks istat failures.
         assert_eq!(Outcome { hash_ok: false, istat_failed: 2, istat_total: 5 }.exit_code(), 1);
@@ -448,6 +469,29 @@ mod tests {
         // An all-zero image gives an unsupported/failed TSK run (or no TSK at all): either way an error.
         assert!(run(&image, &out, Some(0)).is_err());
         assert!(fs::read_dir(&out).unwrap().next().is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn output_path_under_a_regular_file_is_usage() {
+        let dir = temp_dir("badout");
+        fs::write(dir.join("img"), b"x").unwrap();
+        let e = run(&dir.join("img"), &dir.join("img").join("out"), None).unwrap_err();
+        assert!(e.downcast_ref::<Usage>().is_some(), "{e:#}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cleanup_keeps_files_another_run_created() {
+        let dir = temp_dir("race");
+        let mut files = NewFiles::new(&dir, &["a", "b"]).unwrap();
+        files.create("a").unwrap();
+        fs::write(dir.join("b"), b"other run").unwrap();
+        let e = files.create("b").unwrap_err();
+        assert!(e.downcast_ref::<Usage>().is_some(), "{e:#}");
+        assert!(files.cleanup_on_err(Err::<(), _>(e)).is_err());
+        assert!(!dir.join("a").exists());
+        assert_eq!(fs::read(dir.join("b")).unwrap(), b"other run");
         fs::remove_dir_all(dir).unwrap();
     }
 

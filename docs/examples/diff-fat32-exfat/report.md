@@ -16,9 +16,9 @@ not provided
 
 | seq | op | path | field | class | delta_ms | recovered | time |
 |---|---|---|---|---|---:|---|---|
-|  |  | /b.bin | B | only_a |  |  |  |
-|  |  | /b.bin | M | only_a |  |  |  |
-|  |  | /b.bin | A | only_a |  |  |  |
+|  |  | /b.bin | B | only_a |  |  | 2026-12-09T23:23:13.000000000Z |
+|  |  | /b.bin | M | only_a |  |  | 2026-12-09T23:23:12.000000000Z |
+|  |  | /b.bin | A | only_a |  |  | 2026-12-09T00:00:00.000000000Z |
 |  |  | /b_renamed.bin | B | changed | 11000000 |  | 2026-12-10T02:26:33.000000000Z |
 |  |  | /b_renamed.bin | M | changed | 11001000 |  | 2026-12-10T02:26:33.000000000Z |
 |  |  | /b_renamed.bin | A | changed | 95206000 |  | 2026-12-10T02:26:46.000000000Z |
