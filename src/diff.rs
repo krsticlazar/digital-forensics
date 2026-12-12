@@ -1,5 +1,6 @@
 //! Compare image timelines at their shared timestamp resolution.
 
+use crate::compare::ceil_ms;
 use crate::timeline::{format_ts, Attr, Event, Field, Ts};
 use anyhow::Result;
 use std::{
@@ -36,6 +37,13 @@ pub struct DiffRow {
     pub b: Option<Ts>,
     pub delta_ns: Option<i128>,
     pub resolution_ns: u64,
+}
+
+impl DiffRow {
+    /// Rounded away from zero, as in `compare`.
+    pub fn delta_ms(&self) -> Option<i64> {
+        self.delta_ns.map(ceil_ms)
+    }
 }
 
 pub fn diff_events(a: &[Event], b: &[Event]) -> Vec<DiffRow> {
@@ -101,10 +109,7 @@ pub fn write_diff_csv<W: Write>(rows: &[DiffRow], w: W) -> Result<()> {
         "path", "attr", "field", "class", "time_a", "time_b", "delta_ms", "resolution_ns",
     ])?;
     for row in rows {
-        let delta_ms = row
-            .delta_ns
-            .map(|delta| (delta / 1_000_000).to_string())
-            .unwrap_or_default();
+        let delta_ms = row.delta_ms().map(|ms| ms.to_string()).unwrap_or_default();
         w.write_record([
             row.path.as_str(),
             row.attr.map_or("", Attr::as_str),
@@ -213,7 +218,7 @@ mod tests {
             String::from_utf8(csv).unwrap(),
             concat!(
                 "path,attr,field,class,time_a,time_b,delta_ms,resolution_ns\n",
-                "\"/a,b\",FN,M,changed,1970-01-01T00:00:02.000000001Z,1970-01-01T00:00:00.500000000Z,-1500,1\n",
+                "\"/a,b\",FN,M,changed,1970-01-01T00:00:02.000000001Z,1970-01-01T00:00:00.500000000Z,-1501,1\n",
                 "/missing,,M,only_a,1970-01-01T00:00:01.000000000Z,,,1000000000\n",
             )
         );

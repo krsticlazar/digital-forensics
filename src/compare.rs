@@ -165,7 +165,7 @@ fn window(ts: i128, lo: i128, hi: i128) -> (bool, i128) {
     }
 }
 
-fn ceil_ms(ns: i128) -> i64 {
+pub(crate) fn ceil_ms(ns: i128) -> i64 {
     (ns.signum() * (ns.abs() + MS - 1) / MS) as i64
 }
 

@@ -252,7 +252,7 @@ fn diff(timeline_a: &Path, timeline_b: &Path, out: &Path) -> Result<()> {
                 path: d.path.clone(),
                 field: d.field.as_str().into(),
                 class: d.class.as_str().into(),
-                delta_ms: d.delta_ns.map(|ns| (ns / 1_000_000) as i64),
+                delta_ms: d.delta_ms(),
                 recovered: None,
                 resolution_ns: d.resolution_ns,
                 time: diff::csv_time(d.b)?,
