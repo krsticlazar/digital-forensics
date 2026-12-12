@@ -17,10 +17,20 @@ pub enum FsType {
 
 const TOOL_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Guards against TSK hangs (`fsstat` on unlabelled exFAT). `fls -r` walks the whole file system,
+/// so its run time grows with the image and it has no limit.
+fn tool_timeout(name: &str) -> Duration {
+    if name == "fls" {
+        Duration::MAX
+    } else {
+        TOOL_TIMEOUT
+    }
+}
+
 /// Runs a TSK tool without a shell and returns (exit code, stdout, stderr).
-/// A tool still running after 120 s is killed and reported as an error.
+/// A tool other than `fls` still running after 120 s is killed and reported as an error.
 fn run_tool_status(name: &str, args: &[&str]) -> Result<(i32, String, String)> {
-    run_tool_timeout(name, args, TOOL_TIMEOUT)
+    run_tool_timeout(name, args, tool_timeout(name))
 }
 
 fn run_tool_timeout(name: &str, args: &[&str], timeout: Duration) -> Result<(i32, String, String)> {
@@ -254,6 +264,14 @@ Units are in 512-byte sectors
         assert!(error.to_string().contains("`sleep` timed out after 1 s"));
         let (code, out, _) = run_tool_timeout("echo", &["hi"], Duration::from_secs(5)).unwrap();
         assert_eq!((code, out.as_str()), (0, "hi\n"));
+    }
+
+    #[test]
+    fn only_fls_runs_without_limit() {
+        assert_eq!(tool_timeout("fls"), Duration::MAX);
+        for name in ["mmls", "fsstat", "istat"] {
+            assert_eq!(tool_timeout(name), TOOL_TIMEOUT);
+        }
     }
 
     #[cfg(unix)]

@@ -16,7 +16,7 @@ serial=0x00000bbd
 dft="$root/target/debug/dftimeline"
 
 main() {
-    local dev name target out_dir kali_tl
+    local dev name target out_dir kali_tl rc=0 note=
     fail() { printf 'SD-IMPORT: FAIL (%s)\n' "$1"; exit 1; }
     mmc_errors() { sudo dmesg | grep -iE 'mmc|sdhci|adma' | grep -ciE 'timeout|error|adma|=====|reset'; }
 
@@ -69,7 +69,15 @@ EOF
     (( err_after <= err_before )) || { sudo dmesg | grep -iE 'mmc|sdhci|adma' | tail -n 8; fail "new SDHCI/ADMA/mmc errors in dmesg ($err_before -> $err_after); do not reuse this image"; }
 
     # --- analysis ---
-    "$dft" timeline "$out_dir/sd-win.dd" --out "$out_dir/tl" || fail "dftimeline timeline failed"
+    "$dft" timeline "$out_dir/sd-win.dd" --out "$out_dir/tl" || rc=$?
+    # 1 = hash changed (the grep below names it); 3 with both outputs = some istat calls failed
+    case $rc in
+        0|1) ;;
+        3) [[ -f $out_dir/tl/timeline.csv && -f $out_dir/tl/hash.txt ]] || fail "dftimeline timeline failed (exit 3)"
+           note=' (with istat warnings, sub-second values may be missing)'
+           printf 'WARNING: some istat calls failed (see above); continuing with the written timeline\n' ;;
+        *) fail "dftimeline timeline failed (exit $rc)" ;;
+    esac
     grep -qx 'result=MATCH' "$out_dir/tl/hash.txt" || fail "image hash is not MATCH ($out_dir/tl/hash.txt)"
     "$dft" compare "$out_dir/tl/timeline.csv" "$gt" --out "$out_dir/cmp" || fail "dftimeline compare failed"
     printf 'Compare classes: '
@@ -88,7 +96,7 @@ Reminder:  for FAT/exFAT the GT must use the LOCAL wall-clock column (local_star
            Check the first file: in $out_dir/tl/timeline.csv the B and M times of /a.txt must fall inside
            the local_* window of gt-log.csv. If they match utc_* instead, rebuild gt.csv from the utc_* columns and re-run compare.
 Log:       $log
-SD-IMPORT: PASS
+SD-IMPORT: PASS$note
 EOF
 }
 
