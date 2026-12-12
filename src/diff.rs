@@ -50,7 +50,8 @@ pub fn diff_events(a: &[Event], b: &[Event]) -> Vec<DiffRow> {
     let mut pairs = BTreeMap::new();
     for (side, events) in [a, b].into_iter().enumerate() {
         for event in events {
-            let key = (event.path.as_str(), event.attr, event.field);
+            // NTFS $SI pairs with the plain FAT/exFAT value, as in `compare`; $FN stays separate.
+            let key = (event.path.as_str(), event.attr.filter(|&attr| attr != Attr::Si), event.field);
             let selected: &mut Option<&Event> = &mut pairs.entry(key).or_insert([None; 2])[side];
             // Duplicates: prefer istat, then the earliest time; a full tie keeps the first in input order.
             let rank = |e: &Event| (e.source != "istat", e.ts.ns());
@@ -62,7 +63,8 @@ pub fn diff_events(a: &[Event], b: &[Event]) -> Vec<DiffRow> {
 
     pairs
         .into_iter()
-        .map(|((path, attr, field), [a, b])| {
+        .map(|((path, _, field), [a, b])| {
+            let attr = a.into_iter().chain(b).find_map(|event| event.attr);
             let resolution_ns = a
                 .into_iter()
                 .chain(b)
@@ -167,10 +169,9 @@ mod tests {
     fn orders_keys_and_keeps_attributes_and_fields_separate() {
         let file = event("/a", 10, SEC);
         let birth = Event { field: Field::B, ..file.clone() };
-        let si = Event { attr: Some(Attr::Si), ..file.clone() };
         let fn_attr = Event { attr: Some(Attr::Fn), ..file.clone() };
         let b_only = event("/b", 20, 2 * SEC);
-        let rows = diff_events(&[fn_attr, si, file.clone(), birth], &[b_only, file]);
+        let rows = diff_events(&[fn_attr, file.clone(), birth], &[b_only, file]);
         let keys: Vec<_> = rows
             .iter()
             .map(|row| (row.path.as_str(), row.attr, row.field, row.class))
@@ -180,13 +181,30 @@ mod tests {
             [
                 ("/a", None, Field::B, DiffClass::OnlyA),
                 ("/a", None, Field::M, DiffClass::Same),
-                ("/a", Some(Attr::Si), Field::M, DiffClass::OnlyA),
                 ("/a", Some(Attr::Fn), Field::M, DiffClass::OnlyA),
                 ("/b", None, Field::M, DiffClass::OnlyB),
             ]
         );
         assert_eq!((rows[0].b, rows[0].delta_ns, rows[0].resolution_ns), (None, None, SEC));
-        assert_eq!((rows[4].a, rows[4].delta_ns, rows[4].resolution_ns), (None, None, 2 * SEC));
+        assert_eq!((rows[3].a, rows[3].delta_ns, rows[3].resolution_ns), (None, None, 2 * SEC));
+    }
+
+    #[test]
+    fn pairs_ntfs_si_with_plain_value_in_either_order() {
+        let fat = event("/a", 12, 2 * SEC);
+        let si = Event { fs: "ntfs".into(), attr: Some(Attr::Si), ..event("/a", 10, 100) };
+        let fn_attr = Event { attr: Some(Attr::Fn), ..si.clone() };
+        let ntfs = [si.clone(), fn_attr.clone()];
+        let expected = [(Some(Attr::Si), DiffClass::Changed), (Some(Attr::Fn), DiffClass::OnlyA)];
+        let rows = diff_events(&ntfs, &[fat.clone()]);
+        assert_eq!(rows.iter().map(|row| (row.attr, row.class)).collect::<Vec<_>>(), expected);
+        assert_eq!(rows[0].delta_ns, Some(2 * i128::from(SEC)));
+        let rows = diff_events(&[fat], &ntfs);
+        assert_eq!((rows[0].attr, rows[0].class, rows[1].class), (Some(Attr::Si), DiffClass::Changed, DiffClass::OnlyB));
+        // NTFS against NTFS still pairs SI with SI and FN with FN.
+        let rows = diff_events(&ntfs, &ntfs);
+        let expected = [(Some(Attr::Si), DiffClass::Same), (Some(Attr::Fn), DiffClass::Same)];
+        assert_eq!(rows.iter().map(|row| (row.attr, row.class)).collect::<Vec<_>>(), expected);
     }
 
     #[test]
