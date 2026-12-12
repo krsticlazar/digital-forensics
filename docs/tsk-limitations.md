@@ -31,7 +31,7 @@ TSK source (`fatxxfs_dinode_copy`): `crtime = fatfs_dos_2_unix_time(cdate, ctime
 
 FAT modify time has no tenths field: it is a 2 s DOS time, floored to an even second (`c.txt` modify happened at 35.96-36.01 s, stored and shown as `23:23:34`, error up to 2 s). FAT access time is a date only (`Accessed: 2026-12-09 00:00:00`).
 
-Tool compensation / report flag: record FAT create as whole seconds (1 s, not 2 s, as shown above), modify as 2 s, access as 1 day. Do not claim 10 ms for FAT create even though the disk has it. The architecture note "10 ms if TSK proves centiseconds" resolves to no: FAT32 B resolution is 1 s per this evidence; the 10 ms on disk stays hidden by TSK. Flag in the report that the Linux driver shows centiseconds that TSK hides, so a mounted-view cross-check differs from TSK by up to 1 s on create.
+Tool compensation / report flag: record FAT create as whole seconds (1 s, not 2 s, as shown above), modify as 2 s, access as 1 day. Do not claim 10 ms for FAT create even though the disk has it. The planned note "10 ms if TSK proves centiseconds" resolves to no: FAT32 B resolution is 1 s per this evidence; the 10 ms on disk stays hidden by TSK. Flag in the report that the Linux driver shows centiseconds that TSK hides, so a mounted-view cross-check differs from TSK by up to 1 s on create.
 
 ## 3. Does TSK apply or expose the exFAT UTC offset and 10 ms fields?
 
@@ -66,7 +66,7 @@ Decision (owner, 2026-12-10): option B, report the gap. No raw reader is impleme
 | C. Bind libtsk (read `crtime_nano`/`mtime_nano` through the library) | Uses TSK's own interpretation | Adds a C library dependency and unsafe FFI; the UTC offset is still unavailable; larger change than A |
 | D. Read values from a mounted Linux view | Shows `.89` style values with `stat` | Needs root and a mount; forensically weaker; kernel exFAT behaviour differs from TSK; not usable offline |
 
-Tool compensation / report flag: every exFAT B/M row has `resolution_ns` 1 s (A stays 2 s), and `utc_offset_min` is empty (unknown) for every exFAT event, even though `istat` prints `(UTC)`: that label is the TSK process zone, not the on-disk offset. The report states that the 10 ms values and the UTC offset exist on disk but TSK 4.15 does not expose them.
+Tool compensation / report flag: every exFAT B/M row has `resolution_ns` 1 s (A stays 2 s), and `utc_offset_min` is empty (unknown) for every FAT32 and exFAT event, even though `istat` prints `(UTC)`: that label is the TSK process zone, not the on-disk offset. The report states that the 10 ms values and the UTC offset exist on disk but TSK 4.15 does not expose them.
 
 ## 4. FAT deleted names
 
@@ -77,6 +77,7 @@ Two different name sources are visible:
 A deleted file with no long-name entry would appear as `_ame.ext` in the body file too. exFAT keeps the full name when deleted (`b_keep.bin`, istat 646), so only FAT loses the first character.
 
 Tool compensation / report flag: match body rows to `istat` by inode number, never by name. Do not use the `istat` name for display; use the body name.
+
 ## 5. NTFS `$STANDARD_INFORMATION` versus `$FILE_NAME` after a rename
 
 `b.bin` was renamed to `b_renamed.bin` (MFT entry 66, `istat-66.txt`; GT rename 00:54:39.05-.19):
@@ -101,6 +102,7 @@ Seen in the lab crosscheck (mount `ro,noatime`, UTC options; outputs in `tests/f
 - Where deleted entries are dropped: the mounted view lists live files only. TSK is the only source for deleted rows.
 
 Tool compensation / report flag: the crosscheck compares live files only, create on FAT/exFAT differs by the sub-second part TSK hides, and NTFS birth cannot be cross-checked.
+
 ## 7. Other quirks
 
 - Lab note (not reproducible from the repo; the images stay on the lab machine): `fsstat` hangs on some exFAT images. On the lab images `fsstat` exits 0 on FAT32 and on the labelled exFAT, and spins at 100% CPU until killed (`timeout 10` returns 124) on the exFAT image without a volume-label entry. `fls -m` and `istat` work normally on the no-label image, and `fsstat -f exfat` also printed nothing within 10 s there, so forcing the type does not avoid the hang. Workaround: run every TSK call with a timeout, and detect the filesystem type another way than `fsstat` (for example the boot-sector signature `EXFAT   ` at byte 3).
@@ -113,11 +115,11 @@ Tool compensation / report flag: the crosscheck compares live files only, create
 - Non-UTF8 names: `fls` output is decoded with `from_utf8_lossy`, so such names are altered in `body.txt`.
 - TSK without `-z`/`TZ=UTC` prints FAT/exFAT wall-clock values labelled with the host zone (see section 3).
 
-## 8. Confirmed precision versus the architecture table
+## 8. Confirmed precision versus the planned table
 
 Planned precision table: FAT32 B 1 s (10 ms on disk, hidden by TSK), M 2 s, A 1 day; exFAT B/M 1 s (10 ms and UTC offset on disk, hidden by TSK), A 2 s; NTFS 100 ns for all four. "Confirmed" is what TSK 4.15 shows (`istat`, body). "On disk" is what the raw bytes or the Linux driver show.
 
-| Field | Filesystem | Architecture | Confirmed (TSK output) | On disk / other source | Differs? |
+| Field | Filesystem | Planned | Confirmed (TSK output) | On disk / other source | Differs? |
 | --- | --- | --- | --- | --- | --- |
 | B (create) | FAT32 | 1 s | 1 s (floor; odd seconds appear) | 10 ms (`ctimeten`, Linux `%w` .85) | Yes: 10 ms not exposed by TSK |
 | M (write) | FAT32 | 2 s | 2 s (even second, floor) | 2 s | No |
@@ -131,7 +133,7 @@ Planned precision table: FAT32 B 1 s (10 ms on disk, hidden by TSK), M 2 s, A 1 
 | B, M, A, C (`$SI`) | NTFS | 100 ns | 100 ns in `istat`, 1 s in body | 100 ns (ntfs-3g `%y`/`%x` agree) | No for `istat`; the body-only value is 1 s |
 | `$FN` B, M, A, C | NTFS | 100 ns | 100 ns in `istat` | same; not updated on rename | No (semantics: stale after rename, see section 5) |
 
-Every "Yes" row needs a report flag and a note in `report.md`; the precision table in the report must show the confirmed column, not the architecture column.
+Every "Yes" row needs a report flag and a note in `report.md`; the precision table in the report must show the confirmed column, not the planned column.
 
 ## 9. E01 input on this Kali (TSK 4.15.0, libewf 20140816)
 

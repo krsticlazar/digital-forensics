@@ -8,7 +8,18 @@ Slike dokaza se ne čuvaju u Git-u. Analiza ih otvara samo za čitanje, a SHA-25
 
 ## Kali Linux
 
-Pokrenuti `bash scripts/kali-check.sh` iz korena repozitorijuma ili navesti putanju do skripte iz drugog direktorijuma. Skripta proverava alate, gradi program i pokreće testove, a zatim pokreće probu `acquire.sh` na loop uređaju (traži `sudo`; bez njega se preskače uz upozorenje).
+Pokrenuti `bash scripts/kali-check.sh` iz korena repozitorijuma ili navesti putanju do skripte iz drugog direktorijuma. Skripta proverava alate, gradi program i pokreće testove.
+
+Skripte u `scripts/`:
+
+- `kali-check.sh`: provera alata, `cargo build` i `cargo test`.
+- `owner-check.sh`: cela provera na sintetičkim slikama jednom komandom (traži `sudo`).
+- `lab-image.sh`: pravi FAT32, exFAT ili NTFS laboratorijsku sliku i na njoj pokreće scenario.
+- `scenario.sh`: izvodi operacije nad fajlovima i beleži ground truth.
+- `acquire.sh`: forenzička akvizicija blok uređaja u RAW (opciono i E01) sa SHA-256 proverom.
+- `crosscheck.sh`: montira sliku samo za čitanje i ispisuje vremena koja vidi Linux drajver.
+- `capture-fixtures.sh`: snima izlaze TSK alata sa slike za testove.
+- `owner-sd-import.sh`: uvoz SD kartice iz Windows sesije (akvizicija, `timeline`, `compare`, `diff`).
 
 ## Upotreba
 
