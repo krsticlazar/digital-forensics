@@ -31,13 +31,9 @@ ground_truth="$lab_dir/$fs-gt.csv"
   printf 'ERROR: ground-truth CSV already exists; refusing to overwrite\n' >&2
   exit 1
 }
-command -v truncate >/dev/null || { printf 'ERROR: truncate is required\n' >&2; exit 1; }
-command -v losetup >/dev/null || { printf 'ERROR: losetup is required\n' >&2; exit 1; }
-command -v mountpoint >/dev/null || { printf 'ERROR: mountpoint is required\n' >&2; exit 1; }
-command -v sha256sum >/dev/null || { printf 'ERROR: sha256sum is required\n' >&2; exit 1; }
-command -v lsblk >/dev/null || { printf 'ERROR: lsblk is required\n' >&2; exit 1; }
-command -v blockdev >/dev/null || { printf 'ERROR: blockdev is required\n' >&2; exit 1; }
-command -v findmnt >/dev/null || { printf 'ERROR: findmnt is required\n' >&2; exit 1; }
+for tool in truncate losetup mountpoint sha256sum lsblk blockdev findmnt; do
+  command -v "$tool" >/dev/null || { printf 'ERROR: %s is required\n' "$tool" >&2; exit 1; }
+done
 
 size=256M
 [[ $fs != ntfs ]] || size=512M

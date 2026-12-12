@@ -75,7 +75,7 @@ mv -- "$tmp/body.txt" "$out/body.txt"
 awk '{ n=split($0, f, /\|/); i=n-8; m=n-7; if (n >= 11 && f[i] ~ /^[0-9]+(-[0-9]+-[0-9]+)?$/ && f[m] !~ /^[Vv]\//) { split(f[i], a, "-"); print a[1] } }' "$out/body.txt" | sort -nu >"$tmp/inodes.txt"
 while IFS= read -r inode; do
     [[ -n $inode ]] || continue
-    istat -o "$offset" "$image" "$inode">"$tmp/istat-$inode.txt" 2>"$tmp/istat.err" || {
+    istat -o "$offset" "$image" "$inode" >"$tmp/istat-$inode.txt" 2>"$tmp/istat.err" || {
         redact "$tmp/istat.err" >&2
         echo "ERROR: istat failed for inode $inode" >&2
         exit 1
