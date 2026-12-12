@@ -8,7 +8,7 @@ Slike dokaza se ne čuvaju u Git-u. Analiza ih otvara samo za čitanje, a SHA-25
 
 ## Kali Linux
 
-Pokrenuti `bash scripts/kali-check.sh` iz korena repozitorijuma ili navesti putanju do skripte iz drugog direktorijuma. Skripta proverava alate, gradi program i pokreće testove.
+Pokrenuti `bash scripts/kali-check.sh` iz korena repozitorijuma ili navesti putanju do skripte iz drugog direktorijuma. Skripta proverava alate, gradi program i pokreće testove, a zatim pokreće probu `acquire.sh` na loop uređaju (traži `sudo`; bez njega se preskače uz upozorenje).
 
 ## Upotreba
 
@@ -22,7 +22,7 @@ dftimeline diff out/fat32/timeline.csv out/exfat/timeline.csv --out out/diff
 ```
 
 - `hash` računa SHA-256 slike; sa `--check` poredi sa sačuvanim hešom.
-- `timeline` čita sliku samo za čitanje (TSK), pa piše `timeline.csv` i `hash.txt` (heš pre i posle, `result=MATCH` ili `MISMATCH`).
+- `timeline` čita sliku samo za čitanje (TSK), pa piše `timeline.csv`, `body.txt` i `hash.txt` (heš pre i posle, `result=MATCH` ili `MISMATCH`).
 - `compare` poredi `timeline.csv` sa ground truth fajlom i piše `report.csv` i `report.md`.
 - `diff` poredi dve vremenske linije (npr. FAT32 i exFAT) i piše `report.csv`, `report.md` i `diff.csv`.
 
